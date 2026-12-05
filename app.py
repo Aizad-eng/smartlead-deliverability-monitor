@@ -50,7 +50,8 @@ def api_data():
 @app.get('/api/status')
 @auth
 def api_status():
-    return jsonify(collector.state)
+    files = {f: os.path.getsize(os.path.join(collector.DATA_DIR, f)) for f in os.listdir(collector.DATA_DIR)}
+    return jsonify(state=collector.state, files=files, threads=[t.name for t in threading.enumerate()])
 
 
 @app.post('/api/refresh')
@@ -81,19 +82,22 @@ def _run():
 
 def scheduler():
     """Daily refresh at REFRESH_HOUR (US Eastern), plus one at boot if the last good run is old."""
-    collector.init_db()
+    print('scheduler: start', flush=True)
     while True:
         try:
+            collector.init_db()
             c = collector.db()
             last = c.execute("select max(started) from runs where status='ok'").fetchone()[0]
             c.close()
             now = dt.datetime.now(TZ)
             last_day = dt.datetime.fromisoformat(last).astimezone(TZ).date() if last else None
             due = last_day is None or (last_day < now.date() and now.hour >= REFRESH_HOUR)
+            print(f'scheduler: last ok run {last}, due={due}', flush=True)
             if due and not collector.state['running']:
                 _run()
         except Exception as e:
             collector.state['last_error'] = repr(e)
+            print('scheduler error:', repr(e), flush=True)
         time.sleep(600)
 
 

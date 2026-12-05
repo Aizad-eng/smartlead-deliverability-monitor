@@ -35,6 +35,10 @@ create table if not exists runs(id integer primary key autoincrement, started te
 """
 
 state = {'running': False, 'step': '', 'progress': '', 'last_error': ''}
+
+
+def log(*a):
+    print('collector:', *a, flush=True)
 _lock = threading.Lock()
 _http = requests.Session()
 
@@ -100,7 +104,7 @@ def pct_num(v):
 
 
 def pull_accounts(c):
-    state['step'] = 'inboxes'
+    state['step'] = 'inboxes'; log('inboxes')
     off, rows = 0, []
     while True:
         d = get('/email-accounts/', offset=off, limit=100)
@@ -125,7 +129,7 @@ def pull_accounts(c):
 
 
 def pull_warmup(c, accounts):
-    state['step'] = 'warmup'
+    state['step'] = 'warmup'; log('warmup')
 
     def one(a):
         return a, get(f"/email-accounts/{a['id']}/warmup-stats")
@@ -143,7 +147,7 @@ def pull_warmup(c, accounts):
 
 
 def pull_stats(c):
-    state['step'] = 'campaign stats'
+    state['step'] = 'campaign stats'; log('campaign stats')
     camps = get('/campaigns/') or []
     keep = []
     for x in camps:
@@ -174,7 +178,7 @@ def pull_stats(c):
 
 
 def pull_senders(c):
-    state['step'] = 'who sent each lead'
+    state['step'] = 'who sent each lead'; log('who sent each lead')
     missing = c.execute("""select distinct e.campaign_id, e.lead_email from emails e
         left join lead_sender s on s.campaign_id=e.campaign_id and s.lead_email=e.lead_email
         left join lead_missing m on m.campaign_id=e.campaign_id and m.lead_email=e.lead_email
@@ -221,7 +225,7 @@ def pull_senders(c):
 
 
 def pull_mx(c):
-    state['step'] = 'lead mail providers'
+    state['step'] = 'lead mail providers'; log('lead mail providers')
     doms = [r[0] for r in c.execute("""select distinct substr(lead_email, instr(lead_email,'@')+1) d from emails
         where d not in (select domain from mx)""")]
     with ThreadPoolExecutor(20) as ex:
@@ -250,6 +254,7 @@ def refresh():
         c.commit()
     except Exception as e:
         state['last_error'] = repr(e)
+        log('ERROR', repr(e))
         c.execute('update runs set finished=?, status=?, note=? where id=?', (now(), 'error', repr(e)[:500], rid))
         c.commit()
     finally:
