@@ -101,8 +101,15 @@ def scheduler():
         time.sleep(600)
 
 
-if os.environ.get('RUN_SCHEDULER', '1') == '1':
-    threading.Thread(target=scheduler, daemon=True).start()
+_started = {'pid': None}
+
+
+def start_scheduler():
+    if os.environ.get('RUN_SCHEDULER', '1') == '1' and _started['pid'] != os.getpid():
+        _started['pid'] = os.getpid()
+        threading.Thread(target=scheduler, name='scheduler', daemon=True).start()
+
 
 if __name__ == '__main__':
+    start_scheduler()
     app.run(port=int(os.environ.get('PORT', 4530)))
