@@ -40,7 +40,7 @@ _http = requests.Session()
 
 
 def db():
-    c = sqlite3.connect(DB, timeout=60)
+    c = sqlite3.connect(DB, timeout=60, check_same_thread=False)
     c.row_factory = sqlite3.Row
     return c
 
