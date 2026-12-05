@@ -1,0 +1,181 @@
+"""Turns the SQLite data into the numbers the dashboard shows."""
+import json, math, datetime as dt
+from collections import defaultdict
+from zoneinfo import ZoneInfo
+
+from collector import db
+
+TZ = ZoneInfo('America/New_York')
+POS = {'Interested', 'Meeting Request', 'Information Request'}
+DAYS = 90          # chart range
+LAG = 2            # last days whose replies are still coming in
+RECENT = 7         # verdict window
+BASE = 28          # comparison window before it
+TABLE_RECENT = 14  # domain / inbox window
+PURPLE_TAG = 'hitch_update_email_infra'
+
+
+def day_of(iso):
+    return dt.datetime.fromisoformat(iso.replace('Z', '+00:00')).astimezone(TZ).date()
+
+
+def z_test(k1, n1, k2, n2):
+    if not n1 or not n2:
+        return 0.0
+    p = (k1 + k2) / (n1 + n2)
+    se = math.sqrt(p * (1 - p) * (1 / n1 + 1 / n2)) if 0 < p < 1 else 0
+    return ((k1 / n1) - (k2 / n2)) / se if se else 0.0
+
+
+def rate(k, n):
+    return round(k / n * 100, 2) if n else None
+
+
+def build():
+    c = db()
+    accts = {r['email']: dict(r) for r in c.execute('select * from accounts')}
+    for a in accts.values():
+        a['tags'] = json.loads(a['tags'] or '[]')
+    senders = {(r['campaign_id'], r['lead_email']): r['sender'] for r in c.execute('select * from lead_sender')}
+    mx = {r['domain']: r['provider'] for r in c.execute('select * from mx')}
+    camps = {r['id']: r['name'] for r in c.execute('select * from campaigns')}
+    runs = [dict(r) for r in c.execute('select * from runs order by id desc limit 5')]
+    warm = defaultdict(lambda: [0, 0])
+    today = dt.datetime.now(TZ).date()
+    for r in c.execute('select * from warmup where date >= ?', ((today - dt.timedelta(days=8)).isoformat(),)):
+        warm[r['email']][0] += r['sent']
+        warm[r['email']][1] += r['spam']
+
+    start = today - dt.timedelta(days=DAYS - 1)
+    days = [start + dt.timedelta(days=i) for i in range(DAYS)]
+    idx = {d: i for i, d in enumerate(days)}
+    # segment -> metric -> daily counts
+    series = defaultdict(lambda: {k: [0] * DAYS for k in ('sent', 'rep', 'pos', 'b', 'sb')})
+    lead_prov = defaultdict(lambda: [0, 0, 0, 0])  # sent, rep, pos, b over last 30 days
+    seen_inbox = set()
+    for r in c.execute('select * from emails where sent_time >= ?', ((start - dt.timedelta(days=1)).isoformat(),)):
+        d = day_of(r['sent_time'])
+        if d not in idx:
+            continue
+        i = idx[d]
+        s = senders.get((r['campaign_id'], r['lead_email']))
+        a = accts.get(s) if s else None
+        prov = a['type'] if a else None
+        segs = ['All']
+        if prov in ('Gmail', 'Outlook'):
+            segs.append(prov)
+            if PURPLE_TAG in a['tags']:
+                segs.append(f'Purple {prov}')
+        if s:
+            segs += ['domain:' + s.split('@')[-1], 'inbox:' + s]
+            seen_inbox.add(s)
+        rep = int(bool(r['reply_time']) and not r['bounced'])
+        pos = int(rep and (r['category'] in POS))
+        for g in segs:
+            x = series[g]
+            x['sent'][i] += 1; x['rep'][i] += rep; x['pos'][i] += pos
+            x['b'][i] += r['bounced']; x['sb'][i] += r['sender_bounce']
+        if (today - d).days < 30:
+            lp = mx.get(r['lead_email'].split('@')[-1], 'Unknown')
+            v = lead_prov[lp]; v[0] += 1; v[1] += rep; v[2] += pos; v[3] += r['bounced']
+
+    end_i = DAYS - LAG  # exclusive: days still filling in are left out of verdicts
+
+    def window(x, n, back=0):
+        a, b = max(0, end_i - back - n), end_i - back
+        return {k: sum(x[k][a:b]) for k in ('sent', 'rep', 'pos', 'b', 'sb')}
+
+    def verdict(seg):
+        x = series.get(seg)
+        if not x:
+            return None
+        r, p = window(x, RECENT), window(x, BASE, RECENT)
+        out = {'segment': seg, 'recent': r, 'before': p,
+               'reply_now': rate(r['rep'], r['sent']), 'reply_before': rate(p['rep'], p['sent']),
+               'bounce_now': rate(r['b'], r['sent']), 'bounce_before': rate(p['b'], p['sent']),
+               'pos_now': rate(r['pos'], r['sent']), 'pos_before': rate(p['pos'], p['sent'])}
+        if r['sent'] < 100 or p['sent'] < 100:
+            out.update(status='Not enough sends', why='Fewer than 100 emails in one of the two periods.')
+            return out
+        zr = z_test(r['rep'], r['sent'], p['rep'], p['sent'])
+        zb = z_test(r['b'], r['sent'], p['b'], p['sent'])
+        why = []
+        rn, rb = r['rep'] / r['sent'], p['rep'] / p['sent']
+        bn, bb = r['b'] / r['sent'], p['b'] / p['sent']
+        dropping = (rb and rn < rb * 0.7 and zr < -1.64)
+        bouncing = (bn - bb > 0.01 and zb > 1.64)
+        if dropping:
+            why.append('reply rate fell clearly below the 4 weeks before')
+        if bouncing:
+            why.append('bounces rose clearly above the 4 weeks before')
+        if dropping or bouncing:
+            status = 'Dropping'
+        elif rb and rn > rb * 1.3 and zr > 1.64:
+            status, why = 'Improving', ['reply rate clearly above the 4 weeks before']
+        else:
+            status = 'Stable'
+            why = ['no change big enough to be more than normal day-to-day noise']
+        out.update(status=status, why='; '.join(why))
+        return out
+
+    def unit_rows(kind, keys):
+        rows = []
+        for key in keys:
+            x = series.get(f'{kind}:{key}')
+            if not x:
+                continue
+            r, p = window(x, TABLE_RECENT), window(x, BASE, TABLE_RECENT)
+            if kind == 'domain':
+                members = [a for a in accts.values() if a['domain'] == key]
+            else:
+                members = [accts[key]] if key in accts else []
+            prov = members[0]['type'] if members else 'Removed'
+            purple = any(PURPLE_TAG in a['tags'] for a in members)
+            reps = [a['warmup_rep'] for a in members if a['warmup_rep'] is not None]
+            ws = [warm[a['email']] for a in members]
+            wsent, wspam = sum(w[0] for w in ws), sum(w[1] for w in ws)
+            row = {'key': key, 'provider': prov, 'purple': purple, 'inboxes': len(members) if kind == 'domain' else None,
+                   'sent': r['sent'], 'replies': r['rep'], 'positive': r['pos'],
+                   'reply': rate(r['rep'], r['sent']), 'reply_before': rate(p['rep'], p['sent']),
+                   'bounce': rate(r['b'], r['sent']), 'sender_bounce': rate(r['sb'], r['sent']),
+                   'warmup_rep': round(sum(reps) / len(reps)) if reps else None,
+                   'warmup_spam': rate(wspam, wsent), 'sent_before': p['sent']}
+            reasons, level = [], 0
+            if r['sent'] < 40:
+                row.update(status='Low volume', why=f"only {r['sent']} sent in {TABLE_RECENT} days", level=-1)
+                rows.append(row)
+                continue
+            if r['sb'] / r['sent'] >= 0.02:
+                reasons.append(f"blocked by servers on {row['sender_bounce']}% of sends"); level = 2
+            if row['warmup_spam'] is not None and row['warmup_spam'] >= 5:
+                reasons.append(f"{row['warmup_spam']}% of warmup landed in spam"); level = 2
+            if r['sent'] >= 100 and r['rep'] == 0:
+                reasons.append(f"0 replies from {r['sent']} sends"); level = 2
+            if r['b'] / r['sent'] >= 0.03:
+                reasons.append(f"bounce rate {row['bounce']}%"); level = max(level, 1)
+            if p['sent'] >= 60 and p['rep'] and r['rep'] / r['sent'] < 0.5 * p['rep'] / p['sent']:
+                reasons.append(f"replies down from {row['reply_before']}% to {row['reply']}%"); level = max(level, 1)
+            if row['warmup_rep'] is not None and row['warmup_rep'] < 90:
+                reasons.append(f"warmup reputation {row['warmup_rep']}%"); level = max(level, 1)
+            row.update(status=['OK', 'Watch', 'Problem'][level], why='; '.join(reasons) or 'nothing unusual', level=level)
+            rows.append(row)
+        rows.sort(key=lambda r: (-r['level'], -(r['sent'] or 0)))
+        return rows
+
+    domains = sorted({s.split('@')[-1] for s in seen_inbox})
+    data = {
+        'generated': dt.datetime.now(TZ).strftime('%b %d, %Y %I:%M %p ET'),
+        'days': [d.isoformat() for d in days], 'lag': LAG, 'recent_days': RECENT, 'base_days': BASE,
+        'table_days': TABLE_RECENT,
+        'verdicts': [v for v in (verdict(s) for s in ('All', 'Gmail', 'Outlook')) if v],
+        'series': {k: v for k, v in series.items()},
+        'domains': unit_rows('domain', domains),
+        'inboxes': unit_rows('inbox', sorted(seen_inbox)),
+        'lead_providers': sorted([{'provider': k, 'sent': v[0], 'reply': rate(v[1], v[0]), 'positive': rate(v[2], v[0]),
+                                   'bounce': rate(v[3], v[0])} for k, v in lead_prov.items()], key=lambda r: -r['sent']),
+        'coverage': {'emails': c.execute('select count(*) from emails').fetchone()[0],
+                     'leads_with_sender': len(senders), 'campaigns': len(camps)},
+        'runs': runs,
+    }
+    c.close()
+    return data

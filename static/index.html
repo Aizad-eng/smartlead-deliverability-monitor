@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deliverability monitor</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+:root{--bg:#fff;--fg:#1c1d1f;--muted:#62666d;--line:#e4e5e7;--panel:#f7f7f8;--gmail:#2f6fde;--outlook:#d9772b;
+  --ok:#1f8a4c;--watch:#b7791f;--bad:#c53030;--grey:#9aa0a6}
+@media (prefers-color-scheme:dark){:root{--bg:#141517;--fg:#ececee;--muted:#a0a4ab;--line:#2a2c30;--panel:#1b1c1f;
+  --gmail:#6c9cf0;--outlook:#f09a55;--ok:#4cc38a;--watch:#e2b045;--bad:#f0645a;--grey:#6b7076}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+main{max-width:1100px;margin:0 auto;padding:24px 16px 64px}
+h1{font-size:24px;margin:0}
+h2{font-size:18px;margin:36px 0 4px}
+.sub{color:var(--muted);font-size:14px;margin:2px 0}
+.top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
+button,select,input{font:inherit;font-size:14px;color:var(--fg);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px 12px}
+button{cursor:pointer}
+button.primary{background:var(--fg);color:var(--bg);border-color:var(--fg)}
+.ask{display:flex;gap:8px;margin-top:18px}
+.ask input{flex:1;padding:10px 12px;font-size:15px}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.chips button{font-size:13px;padding:3px 10px;color:var(--muted)}
+#answer{margin-top:14px;display:none;border:1px solid var(--line);border-radius:8px;padding:14px 16px}
+#answer p{margin:0 0 10px}
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:14px}
+@media(max-width:800px){.cards{grid-template-columns:1fr}}
+.card{border:1px solid var(--line);border-radius:8px;padding:14px 16px}
+.card .seg{color:var(--muted);font-size:14px}
+.card .status{font-size:26px;font-weight:700;margin:2px 0 6px}
+.card .row{font-size:14px;display:flex;justify-content:space-between;border-top:1px solid var(--line);padding:5px 0}
+.card .why{font-size:13px;color:var(--muted);margin-top:6px}
+.s-Stable,.s-OK{color:var(--ok)}.s-Dropping,.s-Problem{color:var(--bad)}.s-Watch{color:var(--watch)}.s-Improving{color:var(--ok)}
+.s-Low,.s-Not{color:var(--grey)}
+.chart{position:relative;height:280px;margin-top:10px}
+.controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}
+table{width:100%;border-collapse:collapse;margin-top:10px;font-size:14px;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+th{color:var(--muted);font-weight:600}
+td.num,th.num{text-align:right}
+td.why{white-space:normal;color:var(--muted);font-size:13px;min-width:220px}
+tbody tr{cursor:pointer}tbody tr:hover{background:var(--panel)}
+.badge{font-weight:700}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
+.wrap{overflow-x:auto}
+.note{font-size:13px;color:var(--muted);margin-top:8px}
+</style>
+</head>
+<body>
+<main>
+<div class="top">
+  <div><h1>Deliverability monitor</h1><p class="sub" id="meta">Loading…</p></div>
+  <div><button id="refresh">Refresh data now</button></div>
+</div>
+
+<div class="ask">
+  <input id="q" placeholder="Ask anything, e.g. how did hitch-advising.com do in the past 7 days?">
+  <button class="primary" id="askBtn">Ask</button>
+</div>
+<div class="chips" id="chips"></div>
+<div id="answer"><p id="answerText"></p><div id="answerCharts"></div></div>
+
+<h2>Is deliverability stable?</h2>
+<p class="sub" id="verdictSub"></p>
+<div class="cards" id="cards"></div>
+
+<h2>Reply rate per day</h2>
+<div class="controls"><label class="sub">Show</label><select id="seg"></select><span class="sub" id="segInfo"></span></div>
+<div class="chart"><canvas id="cReply"></canvas></div>
+<h2>Bounce rate per day</h2>
+<div class="chart" style="height:220px"><canvas id="cBounce"></canvas></div>
+<p class="note">Bars are each day. The line is the 7-day average, which is what to watch. Grey bars at the end are days whose replies are still coming in.</p>
+
+<h2>Sending domains</h2>
+<p class="sub" id="domSub"></p>
+<div class="wrap"><table id="tDom"></table></div>
+
+<h2>Inboxes</h2>
+<div class="controls"><input id="inbFilter" placeholder="Filter by domain or name"></div>
+<div class="wrap"><table id="tInb"></table></div>
+
+<h2>Where leads' mail goes (last 30 days)</h2>
+<p class="sub">Lead's mail provider, from its domain's MX record.</p>
+<div class="wrap"><table id="tLead"></table></div>
+<p class="note" id="coverage"></p>
+</main>
+<script>
+const css=v=>getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const C={fg:css('--fg'),muted:css('--muted'),line:css('--line'),gmail:css('--gmail'),outlook:css('--outlook'),grey:css('--grey'),bad:css('--bad')};
+Chart.defaults.color=C.muted;Chart.defaults.borderColor=C.line;Chart.defaults.font.family=getComputedStyle(document.body).fontFamily;
+const alpha=(h,a)=>{const v=h.replace('#','');const n=parseInt(v.length===3?v.split('').map(x=>x+x).join(''):v,16);return `rgba(${n>>16&255},${n>>8&255},${n&255},${a})`};
+const fmt=v=>v==null?'–':v.toFixed(2)+'%';
+const fmt1=v=>v==null?'–':v.toFixed(1)+'%';
+const segColor=s=>s.includes('Gmail')?C.gmail:s.includes('Outlook')?C.outlook:C.fg;
+const prettyDay=d=>new Date(d+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric'});
+let D,replyChart,bounceChart,askCharts=[];
+
+async function load(){
+  const r=await fetch('/api/data');D=await r.json();
+  const st=D.status||{};
+  document.getElementById('meta').textContent=`Updated ${D.generated}`+(st.running?` · refreshing now: ${st.step} ${st.progress||''}`:'')+(st.last_error?` · last error: ${st.last_error}`:'');
+  document.getElementById('refresh').disabled=!!st.running;
+  renderVerdicts();renderSelect();renderCharts();renderTables();
+  document.getElementById('coverage').textContent=`${D.coverage.emails.toLocaleString()} emails across ${D.coverage.campaigns} campaigns. Sender known for ${D.coverage.leads_with_sender.toLocaleString()} leads.`;
+  if(st.running) setTimeout(load,20000);
+}
+
+function renderVerdicts(){
+  const n=D.days.length,lag=D.lag,rd=D.recent_days,bd=D.base_days;
+  document.getElementById('verdictSub').textContent=`Last ${rd} days (${prettyDay(D.days[n-lag-rd])} to ${prettyDay(D.days[n-lag-1])}) compared with the ${bd} days before. The newest ${lag} days are left out while replies come in.`;
+  document.getElementById('cards').innerHTML=D.verdicts.map(v=>{const cls='s-'+v.status.split(' ')[0];return `<div class="card">
+    <div class="seg">${v.segment==='All'?'All inboxes':v.segment+' inboxes'}</div>
+    <div class="status ${cls}">${v.status}</div>
+    <div class="row"><span>Reply rate</span><span><b>${fmt(v.reply_now)}</b> vs ${fmt(v.reply_before)}</span></div>
+    <div class="row"><span>Positive replies</span><span><b>${fmt(v.pos_now)}</b> vs ${fmt(v.pos_before)}</span></div>
+    <div class="row"><span>Bounce rate</span><span><b>${fmt(v.bounce_now)}</b> vs ${fmt(v.bounce_before)}</span></div>
+    <div class="row"><span>Emails sent</span><span>${v.recent.sent.toLocaleString()} vs ${v.before.sent.toLocaleString()}</span></div>
+    <div class="why">${v.why}</div></div>`}).join('');
+}
+
+function renderSelect(){
+  const sel=document.getElementById('seg'),cur=sel.value||'All';
+  const keys=Object.keys(D.series);
+  const groups=[['Overview',['All','Gmail','Outlook','Purple Gmail','Purple Outlook'].filter(k=>keys.includes(k))],
+    ['Domains',keys.filter(k=>k.startsWith('domain:')).sort()],['Inboxes',keys.filter(k=>k.startsWith('inbox:')).sort()]];
+  sel.innerHTML=groups.map(([g,ks])=>`<optgroup label="${g}">${ks.map(k=>`<option value="${k}">${k.replace(/^(domain|inbox):/,'')}</option>`).join('')}</optgroup>`).join('');
+  sel.value=keys.includes(cur)?cur:'All';
+}
+
+function roll(arr,k){return arr.map((_,i)=>arr.slice(Math.max(0,i-k+1),i+1).reduce((a,b)=>a+b,0))}
+function renderCharts(){
+  const seg=document.getElementById('seg').value,x=D.series[seg];if(!x)return;
+  const n=D.days.length,lag=D.lag,labels=D.days.map(prettyDay),col=segColor(seg);
+  const s7=roll(x.sent,7),r7=roll(x.rep,7),b7=roll(x.b,7);
+  const daily=(k)=>x[k].map((v,i)=>x.sent[i]?v/x.sent[i]*100:null);
+  const avg=(k7)=>k7.map((v,i)=>i>=n-lag||s7[i]<20?null:v/s7[i]*100);
+  const barCol=x.sent.map((_,i)=>i>=n-lag?alpha(C.grey,0.35):alpha(col,0.22));
+  const tip={callbacks:{label:c=>{const i=c.dataIndex;return c.dataset.type==='line'?`7-day average: ${fmt(c.raw)}`:`${fmt(c.raw)} (${c.dataset.k==='rep'?x.rep[i]:x.b[i]} of ${x.sent[i]} emails)`}}};
+  const opts=(max)=>({responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},plugins:{legend:{display:false},tooltip:tip},
+    scales:{y:{beginAtZero:true,suggestedMax:max,ticks:{callback:v=>v+'%'}},x:{grid:{display:false},ticks:{maxTicksLimit:12}}}});
+  const sentTot=x.sent.slice(n-lag-14,n-lag).reduce((a,b)=>a+b,0);
+  document.getElementById('segInfo').textContent=`${sentTot.toLocaleString()} emails in the last 14 days`;
+  replyChart&&replyChart.destroy();bounceChart&&bounceChart.destroy();
+  replyChart=new Chart(document.getElementById('cReply'),{data:{labels,datasets:[
+    {type:'line',data:avg(r7),borderColor:col,borderWidth:2.5,pointRadius:0,tension:.3,spanGaps:true},
+    {type:'bar',k:'rep',data:daily('rep'),backgroundColor:barCol}]},options:opts(6)});
+  bounceChart=new Chart(document.getElementById('cBounce'),{data:{labels,datasets:[
+    {type:'line',data:avg(b7),borderColor:C.bad,borderWidth:2.5,pointRadius:0,tension:.3,spanGaps:true},
+    {type:'bar',k:'b',data:daily('b'),backgroundColor:x.sent.map((_,i)=>i>=n-lag?alpha(C.grey,0.35):alpha(C.bad,0.2))}]},options:opts(4)});
+}
+
+function unitTable(id,rows,kind){
+  const head=`<thead><tr><th>Status</th><th>${kind==='domain'?'Domain':'Inbox'}</th><th>Type</th>${kind==='domain'?'<th class="num">Inboxes</th>':''}<th class="num">Sent</th><th class="num">Reply %</th><th class="num">Before</th><th class="num">Bounce %</th><th class="num">Blocked %</th><th class="num">Warmup spam</th><th class="num">Warmup rep</th><th>Why</th></tr></thead>`;
+  document.getElementById(id).innerHTML=head+'<tbody>'+rows.map(r=>`<tr data-k="${kind}:${r.key}">
+    <td class="badge s-${r.status.split(' ')[0]}">${r.status}</td><td><span class="dot" style="background:${segColor(r.provider)}"></span>${r.key}${r.purple?' <span class="sub">· purple</span>':''}</td><td>${r.provider}</td>
+    ${kind==='domain'?`<td class="num">${r.inboxes||'–'}</td>`:''}<td class="num">${r.sent.toLocaleString()}</td><td class="num">${fmt(r.reply)}</td><td class="num">${fmt(r.reply_before)}</td>
+    <td class="num">${fmt1(r.bounce)}</td><td class="num">${fmt1(r.sender_bounce)}</td><td class="num">${fmt1(r.warmup_spam)}</td><td class="num">${r.warmup_rep==null?'–':r.warmup_rep+'%'}</td><td class="why">${r.why}</td></tr>`).join('')+'</tbody>';
+  document.querySelectorAll(`#${id} tbody tr`).forEach(tr=>tr.onclick=()=>{const s=document.getElementById('seg');s.value=tr.dataset.k;renderCharts();document.getElementById('cReply').scrollIntoView({behavior:'smooth',block:'center'})});
+}
+function renderTables(){
+  document.getElementById('domSub').textContent=`Last ${D.table_days} days vs the ${D.base_days} days before. Problem = servers blocking us, warmup landing in spam, or zero replies on 100+ sends. Watch = high bounces, replies halved, or weak warmup. Click a row to chart it.`;
+  unitTable('tDom',D.domains,'domain');
+  const f=(document.getElementById('inbFilter').value||'').toLowerCase();
+  unitTable('tInb',D.inboxes.filter(r=>r.key.includes(f)),'inbox');
+  document.getElementById('tLead').innerHTML='<thead><tr><th>Lead mail provider</th><th class="num">Emails</th><th class="num">Reply %</th><th class="num">Positive %</th><th class="num">Bounce %</th></tr></thead><tbody>'+
+    D.lead_providers.map(r=>`<tr><td>${r.provider}</td><td class="num">${r.sent.toLocaleString()}</td><td class="num">${fmt(r.reply)}</td><td class="num">${fmt(r.positive)}</td><td class="num">${fmt1(r.bounce)}</td></tr>`).join('')+'</tbody>';
+}
+
+async function ask(q){
+  q=q||document.getElementById('q').value.trim();if(!q)return;
+  document.getElementById('q').value=q;
+  const box=document.getElementById('answer'),t=document.getElementById('answerText');
+  box.style.display='block';t.textContent='Working on it…';document.getElementById('answerCharts').innerHTML='';
+  const r=await fetch('/api/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:q})});
+  const a=await r.json();
+  if(a.error){t.textContent=a.error;return}
+  t.innerHTML=`<b>${prettyDay(a.from)} to ${prettyDay(a.to)}.</b> `+a.text.replace(/</g,'&lt;');
+  askCharts.forEach(c=>c.destroy());askCharts=[];
+  const wrap=document.getElementById('answerCharts');
+  a.query.metrics.forEach(m=>{
+    const div=document.createElement('div');div.innerHTML=`<p class="sub" style="margin-top:6px"><b>${a.metric_labels[m]}</b></p><div class="chart" style="height:240px"><canvas></canvas></div>`;wrap.appendChild(div);
+    const ds=a.charts.map((c,i)=>{const col=a.charts.length===1?segColor(c.segment):[C.gmail,C.outlook,'#2e8b57','#8e44ad','#c0392b','#16a085','#7f8c8d','#d35400'][i%8];
+      return {label:c.segment.replace(/^(domain|inbox):/,''),data:c.points[m],borderColor:col,backgroundColor:alpha(col,0.25),borderWidth:2,tension:.25,spanGaps:true,pointRadius:3}});
+    askCharts.push(new Chart(div.querySelector('canvas'),{type:a.charts[0].labels.length<=10?'bar':'line',data:{labels:a.charts[0].labels.map(prettyDay),datasets:ds},
+      options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:a.charts.length>1,position:'bottom'}},scales:{y:{beginAtZero:true,ticks:{callback:v=>m==='sent'?v:v+'%'}},x:{grid:{display:false}}}}}));
+  });
+}
+['How did deliverability change in the last 7 days?','Gmail vs Outlook reply rate past 30 days',"Sarah's inboxes reply rate last 14 days",'Warmup spam for outlook inboxes last 7 days'].forEach(s=>{
+  const b=document.createElement('button');b.textContent=s;b.onclick=()=>ask(s);document.getElementById('chips').appendChild(b)});
+document.getElementById('askBtn').onclick=()=>ask();
+document.getElementById('q').onkeydown=e=>{if(e.key==='Enter')ask()};
+document.getElementById('seg').onchange=renderCharts;
+document.getElementById('inbFilter').oninput=renderTables;
+document.getElementById('refresh').onclick=async()=>{await fetch('/api/refresh',{method:'POST'});setTimeout(load,1500)};
+load();
+</script>
+</body>
+</html>
