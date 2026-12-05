@@ -47,6 +47,7 @@ def db():
 
 def init_db():
     with db() as c:
+        c.execute('pragma journal_mode=WAL')  # page reads never wait on the collector's writes
         c.executescript(SCHEMA)
 
 
@@ -137,6 +138,7 @@ def pull_warmup(c, accounts):
             for s in d.get('stats_by_date') or []:
                 c.execute('insert or replace into warmup values (?,?,?,?)',
                           (e, s.get('date'), s.get('sent_count') or 0, s.get('save_from_spam_count') or 0))
+            c.commit()
     c.commit()
 
 
@@ -226,6 +228,7 @@ def pull_mx(c):
         for d, p in zip(doms, ex.map(mx_provider, doms)):
             if p:
                 c.execute('insert or replace into mx values (?,?,?)', (d, p, now()))
+                c.commit()
     c.commit()
 
 

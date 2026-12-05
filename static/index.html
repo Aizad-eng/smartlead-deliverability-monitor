@@ -67,12 +67,12 @@ tbody tr{cursor:pointer}tbody tr:hover{background:var(--panel)}
 <p class="sub" id="verdictSub"></p>
 <div class="cards" id="cards"></div>
 
-<h2>Reply rate per day</h2>
+<h2>Emails sent vs reply rate, per day</h2>
 <div class="controls"><label class="sub">Show</label><select id="seg"></select><span class="sub" id="segInfo"></span></div>
 <div class="chart"><canvas id="cReply"></canvas></div>
-<h2>Bounce rate per day</h2>
-<div class="chart" style="height:220px"><canvas id="cBounce"></canvas></div>
-<p class="note">Bars are each day. The line is the 7-day average, which is what to watch. Grey bars at the end are days whose replies are still coming in.</p>
+<h2>Emails sent vs bounce rate, per day</h2>
+<div class="chart" style="height:260px"><canvas id="cBounce"></canvas></div>
+<p class="note">Grey curve = emails sent that day (right axis). Colored curve = 7-day average rate, the one to watch. Dots = each day's rate; bigger dot = more emails behind it, no dot = nothing sent. Grey dots at the end are days whose replies are still coming in. A dip in the colored curve only matters if the grey curve stayed up.</p>
 
 <h2>Sending domains</h2>
 <p class="sub" id="domSub"></p>
@@ -137,19 +137,27 @@ function renderCharts(){
   const s7=roll(x.sent,7),r7=roll(x.rep,7),b7=roll(x.b,7);
   const daily=(k)=>x[k].map((v,i)=>x.sent[i]?v/x.sent[i]*100:null);
   const avg=(k7)=>k7.map((v,i)=>i>=n-lag||s7[i]<20?null:v/s7[i]*100);
-  const barCol=x.sent.map((_,i)=>i>=n-lag?alpha(C.grey,0.35):alpha(col,0.22));
-  const tip={callbacks:{label:c=>{const i=c.dataIndex;return c.dataset.type==='line'?`7-day average: ${fmt(c.raw)}`:`${fmt(c.raw)} (${c.dataset.k==='rep'?x.rep[i]:x.b[i]} of ${x.sent[i]} emails)`}}};
-  const opts=(max)=>({responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},plugins:{legend:{display:false},tooltip:tip},
-    scales:{y:{beginAtZero:true,suggestedMax:max,ticks:{callback:v=>v+'%'}},x:{grid:{display:false},ticks:{maxTicksLimit:12}}}});
   const sentTot=x.sent.slice(n-lag-14,n-lag).reduce((a,b)=>a+b,0);
   document.getElementById('segInfo').textContent=`${sentTot.toLocaleString()} emails in the last 14 days`;
   replyChart&&replyChart.destroy();bounceChart&&bounceChart.destroy();
-  replyChart=new Chart(document.getElementById('cReply'),{data:{labels,datasets:[
-    {type:'line',data:avg(r7),borderColor:col,borderWidth:2.5,pointRadius:0,tension:.3,spanGaps:true},
-    {type:'bar',k:'rep',data:daily('rep'),backgroundColor:barCol}]},options:opts(6)});
-  bounceChart=new Chart(document.getElementById('cBounce'),{data:{labels,datasets:[
-    {type:'line',data:avg(b7),borderColor:C.bad,borderWidth:2.5,pointRadius:0,tension:.3,spanGaps:true},
-    {type:'bar',k:'b',data:daily('b'),backgroundColor:x.sent.map((_,i)=>i>=n-lag?alpha(C.grey,0.35):alpha(C.bad,0.2))}]},options:opts(4)});
+  const pending=i=>i>=n-lag;
+  // one graph: grey curve = emails sent (right axis), colored curve = 7-day rate, dots = each day's rate
+  const combo=(canvas,k,rate7,color,max,name)=>new Chart(document.getElementById(canvas),{data:{labels,datasets:[
+    {type:'line',label:'Emails sent',yAxisID:'ys',data:x.sent,borderColor:alpha(C.muted,0.8),backgroundColor:alpha(C.muted,0.12),fill:true,borderWidth:1.5,pointRadius:0,tension:.35,order:3},
+    {type:'line',label:name+' (7-day avg)',yAxisID:'y',data:rate7,borderColor:color,borderWidth:3,pointRadius:0,tension:.35,spanGaps:true,order:1},
+    {type:'line',label:name+' (that day)',yAxisID:'y',data:daily(k),showLine:false,pointRadius:x.sent.map(v=>v?Math.min(6,2+v/80):0),
+      pointBackgroundColor:x.sent.map((_,i)=>pending(i)?alpha(C.grey,0.6):alpha(color,0.45)),pointBorderWidth:0,order:2}]},
+    options:{responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},
+      plugins:{legend:{position:'bottom',labels:{usePointStyle:true,boxWidth:8}},tooltip:{callbacks:{
+        title:c=>labels[c[0].dataIndex]+(pending(c[0].dataIndex)?' (replies still coming in)':''),
+        label:c=>{const i=c.dataIndex;if(c.dataset.yAxisID==='ys')return `Emails sent: ${x.sent[i]}`;
+          if(c.raw==null)return c.datasetIndex===2?'No emails sent that day':null;
+          return c.datasetIndex===1?`${name} 7-day avg: ${fmt(c.raw)}`:`${name} that day: ${fmt(c.raw)} (${x[k][i]} of ${x.sent[i]})`}}}},
+      scales:{y:{position:'left',beginAtZero:true,suggestedMax:max,title:{display:true,text:name},ticks:{callback:v=>v+'%'}},
+        ys:{position:'right',beginAtZero:true,grid:{display:false},title:{display:true,text:'Emails sent'}},
+        x:{grid:{display:false},ticks:{maxTicksLimit:12}}}}});
+  replyChart=combo('cReply','rep',avg(r7),col===C.fg?C.gmail:col,6,'Reply rate');
+  bounceChart=combo('cBounce','b',avg(b7),C.bad,4,'Bounce rate');
 }
 
 function unitTable(id,rows,kind){
@@ -182,10 +190,18 @@ async function ask(q){
   const wrap=document.getElementById('answerCharts');
   a.query.metrics.forEach(m=>{
     const div=document.createElement('div');div.innerHTML=`<p class="sub" style="margin-top:6px"><b>${a.metric_labels[m]}</b></p><div class="chart" style="height:240px"><canvas></canvas></div>`;wrap.appendChild(div);
-    const ds=a.charts.map((c,i)=>{const col=a.charts.length===1?segColor(c.segment):[C.gmail,C.outlook,'#2e8b57','#8e44ad','#c0392b','#16a085','#7f8c8d','#d35400'][i%8];
-      return {label:c.segment.replace(/^(domain|inbox):/,''),data:c.points[m],borderColor:col,backgroundColor:alpha(col,0.25),borderWidth:2,tension:.25,spanGaps:true,pointRadius:3}});
-    askCharts.push(new Chart(div.querySelector('canvas'),{type:a.charts[0].labels.length<=10?'bar':'line',data:{labels:a.charts[0].labels.map(prettyDay),datasets:ds},
-      options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:a.charts.length>1,position:'bottom'}},scales:{y:{beginAtZero:true,ticks:{callback:v=>m==='sent'?v:v+'%'}},x:{grid:{display:false}}}}}));
+    const one=a.charts.length===1,isRate=m!=='sent';
+    const palette=[C.gmail,C.outlook,'#2e8b57','#8e44ad','#c0392b','#16a085','#7f8c8d','#d35400'];
+    const ds=[];
+    a.charts.forEach((c,i)=>{let col=one?segColor(c.segment):palette[i%8];if(col===C.fg)col=C.gmail;const name=c.segment.replace(/^(domain|inbox):/,'');
+      ds.push({label:isRate?name+' '+a.metric_labels[m].replace(' %',''):name+' emails sent',yAxisID:'y',data:c.points[m],borderColor:col,backgroundColor:alpha(col,0.25),borderWidth:3,tension:.35,spanGaps:true,pointRadius:3,order:1});
+      if(isRate) ds.push({label:(one?'':name+' ')+'emails sent',yAxisID:'ys',data:c.points.sent,borderColor:one?alpha(C.muted,0.8):alpha(col,0.6),backgroundColor:alpha(C.muted,0.12),fill:one,borderDash:one?[]:[5,4],borderWidth:1.5,pointRadius:0,tension:.35,order:2});
+    });
+    const sc={y:{position:'left',beginAtZero:true,title:{display:true,text:a.metric_labels[m]},ticks:{callback:v=>isRate?v+'%':v}},x:{grid:{display:false}}};
+    if(isRate) sc.ys={position:'right',beginAtZero:true,grid:{display:false},title:{display:true,text:'Emails sent'}};
+    askCharts.push(new Chart(div.querySelector('canvas'),{type:'line',data:{labels:a.charts[0].labels.map(prettyDay),datasets:ds},
+      options:{responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},plugins:{legend:{position:'bottom',labels:{usePointStyle:true,boxWidth:8}},
+        tooltip:{callbacks:{label:c=>c.raw==null?`${c.dataset.label}: no emails sent`:`${c.dataset.label}: ${c.dataset.yAxisID==='ys'||!isRate?c.raw:fmt(c.raw)}`}}},scales:sc}}));
   });
 }
 ['How did deliverability change in the last 7 days?','Gmail vs Outlook reply rate past 30 days',"Sarah's inboxes reply rate last 14 days",'Warmup spam for outlook inboxes last 7 days'].forEach(s=>{

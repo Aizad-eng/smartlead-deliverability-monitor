@@ -107,13 +107,13 @@ def answer(question):
         results.append({'segment': s.replace('domain:', 'domain ').replace('inbox:', 'inbox '), 'period': cur,
                         'previous_period': prev, 'reply_change': change})
         # chart series
-        labels, pts = [], {m: [] for m in q['metrics']}
+        labels, pts = [], {m: [] for m in set(q['metrics']) | {'sent'}}
         step = 7 if q.get('group') == 'week' else 1
         for i in range(a, b, step):
             j = min(b, i + step)
             labels.append(days[i])
             t = tot(i, j) or {}
-            for m in q['metrics']:
+            for m in pts:
                 key = {'reply': 'reply', 'positive': 'positive_rate', 'bounce': 'bounce', 'sender_bounce': 'sender_bounce',
                        'sent': 'sent', 'warmup_spam': 'warmup_spam'}[m]
                 pts[m].append(t.get(key))
