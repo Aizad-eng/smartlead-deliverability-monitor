@@ -6,97 +6,133 @@
 <title>Deliverability monitor</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <style>
-:root{--bg:#fff;--fg:#1c1d1f;--muted:#62666d;--line:#e4e5e7;--panel:#f7f7f8;--gmail:#2f6fde;--outlook:#d9772b;
-  --ok:#1f8a4c;--watch:#b7791f;--bad:#c53030;--grey:#9aa0a6}
-@media (prefers-color-scheme:dark){:root{--bg:#141517;--fg:#ececee;--muted:#a0a4ab;--line:#2a2c30;--panel:#1b1c1f;
-  --gmail:#6c9cf0;--outlook:#f09a55;--ok:#4cc38a;--watch:#e2b045;--bad:#f0645a;--grey:#6b7076}}
+:root{color-scheme:light;--bg:#f4f6fa;--card:#fff;--fg:#111827;--muted:#6b7280;--line:#e5e7eb;
+  --green:#16a34a;--green-bg:#ecfdf3;--green-line:#86efac;--red:#dc2626;--red-bg:#fef2f2;--red-line:#fca5a5;
+  --amber:#d97706;--amber-bg:#fffbeb;--amber-line:#fcd34d;--blue:#2563eb;--blue-bg:#eff6ff;--grey:#9ca3af;--grey-bg:#f3f4f6;
+  --gmail:#2563eb;--outlook:#ea580c}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
-main{max-width:1100px;margin:0 auto;padding:24px 16px 64px}
-h1{font-size:24px;margin:0}
-h2{font-size:18px;margin:36px 0 4px}
+main{max-width:1120px;margin:0 auto;padding:24px 16px 64px}
+h1{font-size:26px;margin:0}
+h2{font-size:19px;margin:0 0 2px}
 .sub{color:var(--muted);font-size:14px;margin:2px 0}
-.top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
-button,select,input{font:inherit;font-size:14px;color:var(--fg);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px 12px}
+.top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px 20px;margin-top:18px;box-shadow:0 1px 2px rgba(16,24,40,.05)}
+button,select,input{font:inherit;font-size:14px;color:var(--fg);background:#fff;border:1px solid var(--line);border-radius:8px;padding:7px 12px}
 button{cursor:pointer}
-button.primary{background:var(--fg);color:var(--bg);border-color:var(--fg)}
-.ask{display:flex;gap:8px;margin-top:18px}
-.ask input{flex:1;padding:10px 12px;font-size:15px}
-.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
-.chips button{font-size:13px;padding:3px 10px;color:var(--muted)}
-#answer{margin-top:14px;display:none;border:1px solid var(--line);border-radius:8px;padding:14px 16px}
+button.primary{background:var(--blue);color:#fff;border-color:var(--blue);font-weight:600}
+button.green{background:var(--green);color:#fff;border-color:var(--green);font-weight:600}
+.ask{display:flex;gap:8px}
+.ask input{flex:1;padding:11px 14px;font-size:15px;border-color:#c7d2fe}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.chips button{font-size:13px;padding:4px 11px;color:var(--blue);background:var(--blue-bg);border-color:#bfdbfe;border-radius:999px}
+#answer{margin-top:14px;display:none;border-left:4px solid var(--blue);background:var(--blue-bg);border-radius:8px;padding:14px 16px}
 #answer p{margin:0 0 10px}
-.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:14px}
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:12px}
 @media(max-width:800px){.cards{grid-template-columns:1fr}}
-.card{border:1px solid var(--line);border-radius:8px;padding:14px 16px}
-.card .seg{color:var(--muted);font-size:14px}
-.card .status{font-size:26px;font-weight:700;margin:2px 0 6px}
-.card .row{font-size:14px;display:flex;justify-content:space-between;border-top:1px solid var(--line);padding:5px 0}
+.card{border:2px solid var(--line);border-radius:12px;padding:16px 18px;background:#fff}
+.card.good{background:var(--green-bg);border-color:var(--green-line)}
+.card.bad{background:var(--red-bg);border-color:var(--red-line)}
+.card.meh{background:var(--grey-bg)}
+.card .seg{color:var(--muted);font-size:14px;font-weight:600}
+.card .status{font-size:30px;font-weight:800;margin:0 0 8px;line-height:1.2}
+.card .row{font-size:14px;display:flex;justify-content:space-between;border-top:1px solid rgba(0,0,0,.07);padding:6px 0}
 .card .why{font-size:13px;color:var(--muted);margin-top:6px}
-.s-Stable,.s-OK{color:var(--ok)}.s-Dropping,.s-Problem{color:var(--bad)}.s-Watch{color:var(--watch)}.s-Improving{color:var(--ok)}
-.s-Low,.s-Not{color:var(--grey)}
-.chart{position:relative;height:280px;margin-top:10px}
+.up{color:var(--green);font-weight:700}.down{color:var(--red);font-weight:700}.flat{font-weight:700}
+.c-green{color:var(--green)}.c-red{color:var(--red)}.c-amber{color:var(--amber)}.c-grey{color:var(--grey)}
+.chart{position:relative;height:320px;margin-top:12px}
 .controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}
-table{width:100%;border-collapse:collapse;margin-top:10px;font-size:14px;font-variant-numeric:tabular-nums}
-th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
-th{color:var(--muted);font-weight:600}
+.range button.on{background:var(--fg);color:#fff;border-color:var(--fg)}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--muted);margin-top:8px}
+.legend i{display:inline-block;width:18px;height:4px;border-radius:2px;margin-right:6px;vertical-align:middle}
+table{width:100%;border-collapse:collapse;margin-top:12px;font-size:14px;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line);white-space:nowrap}
+th{color:var(--muted);font-weight:600;font-size:13px}
 td.num,th.num{text-align:right}
-td.why{white-space:normal;color:var(--muted);font-size:13px;min-width:220px}
-tbody tr{cursor:pointer}tbody tr:hover{background:var(--panel)}
-.badge{font-weight:700}
-.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
+td.why{white-space:normal;color:#374151;font-size:13px;min-width:220px}
+tbody tr{cursor:pointer}
+tr.r-Problem{background:var(--red-bg)}tr.r-Watch{background:var(--amber-bg)}
+tbody tr:hover{filter:brightness(.97)}
+.pill{display:inline-block;padding:2px 10px;border-radius:999px;font-size:12px;font-weight:700;color:#fff}
+.p-OK{background:var(--green)}.p-Problem{background:var(--red)}.p-Watch{background:var(--amber)}.p-Low{background:var(--grey)}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}
 .wrap{overflow-x:auto}
-.note{font-size:13px;color:var(--muted);margin-top:8px}
+.note{font-size:13px;color:var(--muted);margin-top:10px}
+.counts{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.counts span{font-size:13px;font-weight:700;padding:3px 10px;border-radius:999px}
 </style>
 </head>
 <body>
 <main>
 <div class="top">
   <div><h1>Deliverability monitor</h1><p class="sub" id="meta">Loading…</p></div>
-  <div><button id="refresh">Refresh data now</button></div>
+  <div><button class="green" id="refresh">Refresh data now</button></div>
 </div>
 
-<div class="ask">
-  <input id="q" placeholder="Ask anything, e.g. how did hitch-advising.com do in the past 7 days?">
-  <button class="primary" id="askBtn">Ask</button>
+<div class="panel">
+  <div class="ask">
+    <input id="q" placeholder="Ask anything, e.g. how did hitch-advising.com do in the past 7 days?">
+    <button class="primary" id="askBtn">Ask</button>
+  </div>
+  <div class="chips" id="chips"></div>
+  <div id="answer"><p id="answerText"></p><div id="answerCharts"></div></div>
 </div>
-<div class="chips" id="chips"></div>
-<div id="answer"><p id="answerText"></p><div id="answerCharts"></div></div>
 
-<h2>Is deliverability stable?</h2>
-<p class="sub" id="verdictSub"></p>
-<div class="cards" id="cards"></div>
+<div class="panel">
+  <h2>Is deliverability stable?</h2>
+  <p class="sub" id="verdictSub"></p>
+  <div class="cards" id="cards"></div>
+</div>
 
-<h2>Emails sent vs reply rate, per day</h2>
-<div class="controls"><label class="sub">Show</label><select id="seg"></select><span class="sub" id="segInfo"></span></div>
-<div class="chart"><canvas id="cReply"></canvas></div>
-<h2>Emails sent vs bounce rate, per day</h2>
-<div class="chart" style="height:260px"><canvas id="cBounce"></canvas></div>
-<p class="note">Grey curve = emails sent that day (right axis). Colored curve = 7-day average rate, the one to watch. Dots = each day's rate; bigger dot = more emails behind it, no dot = nothing sent. Grey dots at the end are days whose replies are still coming in. A dip in the colored curve only matters if the grey curve stayed up.</p>
+<div class="panel">
+  <h2>Emails sent vs reply rate</h2>
+  <div class="controls">
+    <select id="seg"></select>
+    <span class="range" id="range"><button data-d="30">30 days</button> <button data-d="60" class="on">60 days</button> <button data-d="90">90 days</button></span>
+    <span class="sub" id="segInfo"></span>
+  </div>
+  <div class="chart"><canvas id="cReply"></canvas></div>
+  <div class="legend"><span><i style="background:var(--green)"></i>Reply rate, at or above its 4-week average</span><span><i style="background:var(--red)"></i>Reply rate, below its 4-week average</span><span><i style="background:#93c5fd"></i>Emails sent per day</span><span><i style="background:var(--grey)"></i>4-week average</span></div>
+</div>
 
-<h2>Sending domains</h2>
-<p class="sub" id="domSub"></p>
-<div class="wrap"><table id="tDom"></table></div>
+<div class="panel">
+  <h2>Emails sent vs bounce rate</h2>
+  <div class="chart" style="height:260px"><canvas id="cBounce"></canvas></div>
+  <div class="legend"><span><i style="background:var(--green)"></i>Bounce rate, at or below its 4-week average</span><span><i style="background:var(--red)"></i>Bounce rate, above its 4-week average</span><span><i style="background:#93c5fd"></i>Emails sent per day</span></div>
+  <p class="note">Weekends are left out. All curves are averages over the last 5 sending days (one work week), so single days don't make them jump. The last 2 days are left off the rate curves because replies are still coming in.</p>
+</div>
 
-<h2>Inboxes</h2>
-<div class="controls"><input id="inbFilter" placeholder="Filter by domain or name"></div>
-<div class="wrap"><table id="tInb"></table></div>
+<div class="panel">
+  <h2>Sending domains</h2>
+  <p class="sub" id="domSub"></p>
+  <div class="counts" id="domCounts"></div>
+  <div class="wrap"><table id="tDom"></table></div>
+</div>
 
-<h2>Where leads' mail goes (last 30 days)</h2>
-<p class="sub">Lead's mail provider, from its domain's MX record.</p>
-<div class="wrap"><table id="tLead"></table></div>
-<p class="note" id="coverage"></p>
+<div class="panel">
+  <h2>Inboxes</h2>
+  <div class="controls"><input id="inbFilter" placeholder="Filter by domain or name"></div>
+  <div class="counts" id="inbCounts"></div>
+  <div class="wrap"><table id="tInb"></table></div>
+</div>
+
+<div class="panel">
+  <h2>Where leads' mail goes (last 30 days)</h2>
+  <p class="sub">Lead's mail provider, from its domain's MX record.</p>
+  <div class="wrap"><table id="tLead"></table></div>
+  <p class="note" id="coverage"></p>
+</div>
 </main>
 <script>
 const css=v=>getComputedStyle(document.documentElement).getPropertyValue(v).trim();
-const C={fg:css('--fg'),muted:css('--muted'),line:css('--line'),gmail:css('--gmail'),outlook:css('--outlook'),grey:css('--grey'),bad:css('--bad')};
-Chart.defaults.color=C.muted;Chart.defaults.borderColor=C.line;Chart.defaults.font.family=getComputedStyle(document.body).fontFamily;
+const C={fg:css('--fg'),muted:css('--muted'),line:css('--line'),green:css('--green'),red:css('--red'),amber:css('--amber'),blue:css('--blue'),grey:css('--grey'),gmail:css('--gmail'),outlook:css('--outlook')};
+Chart.defaults.color=C.muted;Chart.defaults.borderColor='#eef0f3';Chart.defaults.font.family=getComputedStyle(document.body).fontFamily;
 const alpha=(h,a)=>{const v=h.replace('#','');const n=parseInt(v.length===3?v.split('').map(x=>x+x).join(''):v,16);return `rgba(${n>>16&255},${n>>8&255},${n&255},${a})`};
 const fmt=v=>v==null?'–':v.toFixed(2)+'%';
 const fmt1=v=>v==null?'–':v.toFixed(1)+'%';
-const segColor=s=>s.includes('Gmail')?C.gmail:s.includes('Outlook')?C.outlook:C.fg;
+const provColor=s=>s.includes('Gmail')?C.gmail:s.includes('Outlook')?C.outlook:C.grey;
 const prettyDay=d=>new Date(d+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric'});
-let D,replyChart,bounceChart,askCharts=[];
+let D,replyChart,bounceChart,askCharts=[],range=60;
 
 async function load(){
   const r=await fetch('/api/data');D=await r.json();
@@ -108,16 +144,20 @@ async function load(){
   if(st.running) setTimeout(load,20000);
 }
 
+// higher is better for reply; lower is better for bounce
+const cmp=(now,before,higherBetter)=>{if(now==null||before==null)return 'flat';const d=now-before;if(Math.abs(d)<0.05)return 'flat';return (d>0)===higherBetter?'up':'down'};
+const arrow=(now,before)=>now==null||before==null?'':now>before?' ▲':now<before?' ▼':'';
 function renderVerdicts(){
   const n=D.days.length,lag=D.lag,rd=D.recent_days,bd=D.base_days;
-  document.getElementById('verdictSub').textContent=`Last ${rd} days (${prettyDay(D.days[n-lag-rd])} to ${prettyDay(D.days[n-lag-1])}) compared with the ${bd} days before. The newest ${lag} days are left out while replies come in.`;
-  document.getElementById('cards').innerHTML=D.verdicts.map(v=>{const cls='s-'+v.status.split(' ')[0];return `<div class="card">
+  document.getElementById('verdictSub').textContent=`Last ${rd} days (${prettyDay(D.days[n-lag-rd])} to ${prettyDay(D.days[n-lag-1])}) vs the ${bd} days before. The newest ${lag} days are left out while replies come in.`;
+  const look={Stable:['good','c-green','✓ Stable'],Improving:['good','c-green','▲ Improving'],Dropping:['bad','c-red','▼ Dropping'],Not:['meh','c-grey','Not enough sends']};
+  document.getElementById('cards').innerHTML=D.verdicts.map(v=>{const L=look[v.status.split(' ')[0]]||look.Not;return `<div class="card ${L[0]}">
     <div class="seg">${v.segment==='All'?'All inboxes':v.segment+' inboxes'}</div>
-    <div class="status ${cls}">${v.status}</div>
-    <div class="row"><span>Reply rate</span><span><b>${fmt(v.reply_now)}</b> vs ${fmt(v.reply_before)}</span></div>
-    <div class="row"><span>Positive replies</span><span><b>${fmt(v.pos_now)}</b> vs ${fmt(v.pos_before)}</span></div>
-    <div class="row"><span>Bounce rate</span><span><b>${fmt(v.bounce_now)}</b> vs ${fmt(v.bounce_before)}</span></div>
-    <div class="row"><span>Emails sent</span><span>${v.recent.sent.toLocaleString()} vs ${v.before.sent.toLocaleString()}</span></div>
+    <div class="status ${L[1]}">${L[2]}</div>
+    <div class="row"><span>Reply rate</span><span><span class="${cmp(v.reply_now,v.reply_before,true)}">${fmt(v.reply_now)}${arrow(v.reply_now,v.reply_before)}</span> <span class="sub">was ${fmt(v.reply_before)}</span></span></div>
+    <div class="row"><span>Positive replies</span><span><span class="${cmp(v.pos_now,v.pos_before,true)}">${fmt(v.pos_now)}${arrow(v.pos_now,v.pos_before)}</span> <span class="sub">was ${fmt(v.pos_before)}</span></span></div>
+    <div class="row"><span>Bounce rate</span><span><span class="${cmp(v.bounce_now,v.bounce_before,false)}">${fmt(v.bounce_now)}${arrow(v.bounce_now,v.bounce_before)}</span> <span class="sub">was ${fmt(v.bounce_before)}</span></span></div>
+    <div class="row"><span>Emails sent</span><span><b>${v.recent.sent.toLocaleString()}</b> <span class="sub">was ${v.before.sent.toLocaleString()}</span></span></div>
     <div class="why">${v.why}</div></div>`}).join('');
 }
 
@@ -126,55 +166,72 @@ function renderSelect(){
   const keys=Object.keys(D.series);
   const groups=[['Overview',['All','Gmail','Outlook','Purple Gmail','Purple Outlook'].filter(k=>keys.includes(k))],
     ['Domains',keys.filter(k=>k.startsWith('domain:')).sort()],['Inboxes',keys.filter(k=>k.startsWith('inbox:')).sort()]];
-  sel.innerHTML=groups.map(([g,ks])=>`<optgroup label="${g}">${ks.map(k=>`<option value="${k}">${k.replace(/^(domain|inbox):/,'')}</option>`).join('')}</optgroup>`).join('');
+  sel.innerHTML=groups.map(([g,ks])=>`<optgroup label="${g}">${ks.map(k=>`<option value="${k}">${k==='All'?'All inboxes':k.replace(/^(domain|inbox):/,'')}</option>`).join('')}</optgroup>`).join('');
   sel.value=keys.includes(cur)?cur:'All';
 }
 
-function roll(arr,k){return arr.map((_,i)=>arr.slice(Math.max(0,i-k+1),i+1).reduce((a,b)=>a+b,0))}
+const roll=(arr,k)=>arr.map((_,i)=>arr.slice(Math.max(0,i-k+1),i+1).reduce((a,b)=>a+b,0));
 function renderCharts(){
   const seg=document.getElementById('seg').value,x=D.series[seg];if(!x)return;
-  const n=D.days.length,lag=D.lag,labels=D.days.map(prettyDay),col=segColor(seg);
-  const s7=roll(x.sent,7),r7=roll(x.rep,7),b7=roll(x.b,7);
-  const daily=(k)=>x[k].map((v,i)=>x.sent[i]?v/x.sent[i]*100:null);
-  const avg=(k7)=>k7.map((v,i)=>i>=n-lag||s7[i]<20?null:v/s7[i]*100);
-  const sentTot=x.sent.slice(n-lag-14,n-lag).reduce((a,b)=>a+b,0);
+  const N=D.days.length,lag=D.lag;
+  // weekdays only: Saturday and Sunday are dropped from every curve (we don't send then)
+  const wd=D.days.map((d,i)=>[d,i]).filter(([d])=>{const w=new Date(d+'T12:00:00').getDay();return w!==0&&w!==6}).map(([,i])=>i);
+  const pick=a=>wd.map(i=>a[i]);
+  const X={sent:pick(x.sent),rep:pick(x.rep),b:pick(x.b)};
+  const n=wd.length,start=Math.max(0,n-Math.round(range*5/7));
+  const s7=roll(X.sent,5),r7=roll(X.rep,5),b7=roll(X.b,5),s28=roll(X.sent,20),r28=roll(X.rep,20),b28=roll(X.b,20);
+  const ok=i=>wd[i]<N-lag&&s7[i]>=20;
+  const rate7=k7=>k7.map((v,i)=>ok(i)?v/s7[i]*100:null);
+  // 4-week baseline (20 sending days) ending the week before each day
+  const base=(k28)=>k28.map((v,i)=>{const j=i-5;return j>=19&&s28[j]>=50&&wd[i]<N-lag?k28[j]/s28[j]*100:null});
+  const sentAvg=s7.map(v=>Math.round(v/5));
+  const cut=a=>a.slice(start),labels=wd.slice(start).map(i=>prettyDay(D.days[i]));
+  const sentTot=x.sent.slice(N-lag-14,N-lag).reduce((a,b)=>a+b,0);
   document.getElementById('segInfo').textContent=`${sentTot.toLocaleString()} emails in the last 14 days`;
   replyChart&&replyChart.destroy();bounceChart&&bounceChart.destroy();
-  const pending=i=>i>=n-lag;
-  // one graph: grey curve = emails sent (right axis), colored curve = 7-day rate, dots = each day's rate
-  const combo=(canvas,k,rate7,color,max,name)=>new Chart(document.getElementById(canvas),{data:{labels,datasets:[
-    {type:'line',label:'Emails sent',yAxisID:'ys',data:x.sent,borderColor:alpha(C.muted,0.8),backgroundColor:alpha(C.muted,0.12),fill:true,borderWidth:1.5,pointRadius:0,tension:.35,order:3},
-    {type:'line',label:name+' (7-day avg)',yAxisID:'y',data:rate7,borderColor:color,borderWidth:3,pointRadius:0,tension:.35,spanGaps:true,order:1},
-    {type:'line',label:name+' (that day)',yAxisID:'y',data:daily(k),showLine:false,pointRadius:x.sent.map(v=>v?Math.min(6,2+v/80):0),
-      pointBackgroundColor:x.sent.map((_,i)=>pending(i)?alpha(C.grey,0.6):alpha(color,0.45)),pointBorderWidth:0,order:2}]},
-    options:{responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},
-      plugins:{legend:{position:'bottom',labels:{usePointStyle:true,boxWidth:8}},tooltip:{callbacks:{
-        title:c=>labels[c[0].dataIndex]+(pending(c[0].dataIndex)?' (replies still coming in)':''),
-        label:c=>{const i=c.dataIndex;if(c.dataset.yAxisID==='ys')return `Emails sent: ${x.sent[i]}`;
-          if(c.raw==null)return c.datasetIndex===2?'No emails sent that day':null;
-          return c.datasetIndex===1?`${name} 7-day avg: ${fmt(c.raw)}`:`${name} that day: ${fmt(c.raw)} (${x[k][i]} of ${x.sent[i]})`}}}},
-      scales:{y:{position:'left',beginAtZero:true,suggestedMax:max,title:{display:true,text:name},ticks:{callback:v=>v+'%'}},
-        ys:{position:'right',beginAtZero:true,grid:{display:false},title:{display:true,text:'Emails sent'}},
-        x:{grid:{display:false},ticks:{maxTicksLimit:12}}}}});
-  replyChart=combo('cReply','rep',avg(r7),col===C.fg?C.gmail:col,6,'Reply rate');
-  bounceChart=combo('cBounce','b',avg(b7),C.bad,4,'Bounce rate');
+  const make=(canvas,k7,k28,k,higherBetter,max,name)=>{
+    const rate=cut(rate7(k7)),bl=cut(base(k28));
+    const good=i=>bl[i]==null||rate[i]==null?true:(higherBetter?rate[i]>=bl[i]:rate[i]<=bl[i]);
+    return new Chart(document.getElementById(canvas),{data:{labels,datasets:[
+      {type:'line',label:name,yAxisID:'y',data:rate,borderWidth:4,pointRadius:0,pointHoverRadius:5,tension:.4,spanGaps:false,order:1,
+        segment:{borderColor:c=>good(c.p1DataIndex)?C.green:C.red},borderColor:C.green,
+        fill:{target:'origin'},backgroundColor:(c)=>{const ch=c.chart,a=ch.chartArea;if(!a)return 'transparent';const g=ch.ctx.createLinearGradient(0,a.top,0,a.bottom);g.addColorStop(0,alpha(higherBetter?C.green:C.red,0.18));g.addColorStop(1,alpha(higherBetter?C.green:C.red,0));return g}},
+      {type:'line',label:'4-week average',yAxisID:'y',data:bl,borderColor:C.grey,borderDash:[6,5],borderWidth:2,pointRadius:0,tension:.4,order:2},
+      {type:'line',label:'Emails sent per day',yAxisID:'ys',data:cut(sentAvg),borderColor:'#60a5fa',backgroundColor:alpha('#60a5fa',0.15),fill:true,borderWidth:2,pointRadius:0,tension:.4,order:3}]},
+      options:{responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},
+        plugins:{legend:{display:false},tooltip:{backgroundColor:'#111827',padding:10,callbacks:{
+          label:c=>{if(c.raw==null)return null;const i=c.dataIndex+start;
+            if(c.dataset.yAxisID==='ys')return ` Emails sent: ~${c.raw}/day (${x.sent[wd[i]]} that day)`;
+            return ` ${c.dataset.label}: ${fmt(c.raw)}`}}}},
+        scales:{y:{position:'left',beginAtZero:true,suggestedMax:max,ticks:{callback:v=>v+'%'},title:{display:true,text:name,color:higherBetter?C.green:C.red,font:{weight:'bold'}}},
+          ys:{position:'right',beginAtZero:true,grid:{display:false},ticks:{color:'#3b82f6'},title:{display:true,text:'Emails sent / day',color:'#3b82f6',font:{weight:'bold'}}},
+          x:{grid:{display:false},ticks:{maxTicksLimit:10}}}}});
+  };
+  replyChart=make('cReply',r7,r28,'rep',true,5,'Reply rate');
+  bounceChart=make('cBounce',b7,b28,'b',false,3,'Bounce rate');
 }
 
+function counts(id,rows){
+  const c={};rows.forEach(r=>c[r.status]=(c[r.status]||0)+1);
+  const col={Problem:['var(--red-bg)','var(--red)'],Watch:['var(--amber-bg)','var(--amber)'],OK:['var(--green-bg)','var(--green)'],'Low volume':['var(--grey-bg)','var(--muted)']};
+  document.getElementById(id).innerHTML=['Problem','Watch','OK','Low volume'].filter(s=>c[s]).map(s=>`<span style="background:${col[s][0]};color:${col[s][1]}">${c[s]} ${s}</span>`).join('');
+}
 function unitTable(id,rows,kind){
+  const rc=(now,before)=>now==null||before==null?'':now>=before?'up':'down';
   const head=`<thead><tr><th>Status</th><th>${kind==='domain'?'Domain':'Inbox'}</th><th>Type</th>${kind==='domain'?'<th class="num">Inboxes</th>':''}<th class="num">Sent</th><th class="num">Reply %</th><th class="num">Before</th><th class="num">Bounce %</th><th class="num">Blocked %</th><th class="num">Warmup spam</th><th class="num">Warmup rep</th><th>Why</th></tr></thead>`;
-  document.getElementById(id).innerHTML=head+'<tbody>'+rows.map(r=>`<tr data-k="${kind}:${r.key}">
-    <td class="badge s-${r.status.split(' ')[0]}">${r.status}</td><td><span class="dot" style="background:${segColor(r.provider)}"></span>${r.key}${r.purple?' <span class="sub">· purple</span>':''}</td><td>${r.provider}</td>
-    ${kind==='domain'?`<td class="num">${r.inboxes||'–'}</td>`:''}<td class="num">${r.sent.toLocaleString()}</td><td class="num">${fmt(r.reply)}</td><td class="num">${fmt(r.reply_before)}</td>
-    <td class="num">${fmt1(r.bounce)}</td><td class="num">${fmt1(r.sender_bounce)}</td><td class="num">${fmt1(r.warmup_spam)}</td><td class="num">${r.warmup_rep==null?'–':r.warmup_rep+'%'}</td><td class="why">${r.why}</td></tr>`).join('')+'</tbody>';
+  document.getElementById(id).innerHTML=head+'<tbody>'+rows.map(r=>`<tr class="r-${r.status.split(' ')[0]}" data-k="${kind}:${r.key}">
+    <td><span class="pill p-${r.status.split(' ')[0]}">${r.status}</span></td><td><span class="dot" style="background:${provColor(r.provider)}"></span><b>${r.key}</b>${r.purple?' <span class="sub">· purple</span>':''}</td><td>${r.provider}</td>
+    ${kind==='domain'?`<td class="num">${r.inboxes||'–'}</td>`:''}<td class="num">${r.sent.toLocaleString()}</td><td class="num ${r.sent_before>=40?rc(r.reply,r.reply_before):''}">${fmt(r.reply)}</td><td class="num">${r.sent_before>=40?fmt(r.reply_before):'<span class="sub">new</span>'}</td>
+    <td class="num ${r.bounce>=3?'down':''}">${fmt1(r.bounce)}</td><td class="num ${r.sender_bounce>=2?'down':''}">${fmt1(r.sender_bounce)}</td><td class="num ${r.warmup_spam>=5?'down':r.warmup_spam!=null?'up':''}">${fmt1(r.warmup_spam)}</td><td class="num ${r.warmup_rep!=null&&r.warmup_rep<90?'down':''}">${r.warmup_rep==null?'–':r.warmup_rep+'%'}</td><td class="why">${r.why}</td></tr>`).join('')+'</tbody>';
   document.querySelectorAll(`#${id} tbody tr`).forEach(tr=>tr.onclick=()=>{const s=document.getElementById('seg');s.value=tr.dataset.k;renderCharts();document.getElementById('cReply').scrollIntoView({behavior:'smooth',block:'center'})});
 }
 function renderTables(){
   document.getElementById('domSub').textContent=`Last ${D.table_days} days vs the ${D.base_days} days before. Problem = servers blocking us, warmup landing in spam, or zero replies on 100+ sends. Watch = high bounces, replies halved, or weak warmup. Click a row to chart it.`;
-  unitTable('tDom',D.domains,'domain');
+  unitTable('tDom',D.domains,'domain');counts('domCounts',D.domains);
   const f=(document.getElementById('inbFilter').value||'').toLowerCase();
-  unitTable('tInb',D.inboxes.filter(r=>r.key.includes(f)),'inbox');
+  const inb=D.inboxes.filter(r=>r.key.includes(f));unitTable('tInb',inb,'inbox');counts('inbCounts',inb);
   document.getElementById('tLead').innerHTML='<thead><tr><th>Lead mail provider</th><th class="num">Emails</th><th class="num">Reply %</th><th class="num">Positive %</th><th class="num">Bounce %</th></tr></thead><tbody>'+
-    D.lead_providers.map(r=>`<tr><td>${r.provider}</td><td class="num">${r.sent.toLocaleString()}</td><td class="num">${fmt(r.reply)}</td><td class="num">${fmt(r.positive)}</td><td class="num">${fmt1(r.bounce)}</td></tr>`).join('')+'</tbody>';
+    D.lead_providers.map(r=>`<tr class="${r.bounce>=20?'r-Problem':''}"><td><b>${r.provider}</b></td><td class="num">${r.sent.toLocaleString()}</td><td class="num">${fmt(r.reply)}</td><td class="num">${fmt(r.positive)}</td><td class="num ${r.bounce>=5?'down':''}">${fmt1(r.bounce)}</td></tr>`).join('')+'</tbody>';
 }
 
 async function ask(q){
@@ -188,20 +245,21 @@ async function ask(q){
   t.innerHTML=`<b>${prettyDay(a.from)} to ${prettyDay(a.to)}.</b> `+a.text.replace(/</g,'&lt;');
   askCharts.forEach(c=>c.destroy());askCharts=[];
   const wrap=document.getElementById('answerCharts');
+  const palette=['#16a34a','#2563eb','#ea580c','#9333ea','#dc2626','#0891b2','#ca8a04','#db2777'];
   a.query.metrics.forEach(m=>{
-    const div=document.createElement('div');div.innerHTML=`<p class="sub" style="margin-top:6px"><b>${a.metric_labels[m]}</b></p><div class="chart" style="height:240px"><canvas></canvas></div>`;wrap.appendChild(div);
+    const div=document.createElement('div');div.innerHTML=`<p class="sub" style="margin-top:8px"><b>${a.metric_labels[m]}</b></p><div class="chart" style="height:250px;background:#fff;border-radius:8px;padding:6px"><canvas></canvas></div>`;wrap.appendChild(div);
     const one=a.charts.length===1,isRate=m!=='sent';
-    const palette=[C.gmail,C.outlook,'#2e8b57','#8e44ad','#c0392b','#16a085','#7f8c8d','#d35400'];
+    const main=m==='bounce'||m==='sender_bounce'||m==='warmup_spam'?'#dc2626':'#16a34a';
     const ds=[];
-    a.charts.forEach((c,i)=>{let col=one?segColor(c.segment):palette[i%8];if(col===C.fg)col=C.gmail;const name=c.segment.replace(/^(domain|inbox):/,'');
-      ds.push({label:isRate?name+' '+a.metric_labels[m].replace(' %',''):name+' emails sent',yAxisID:'y',data:c.points[m],borderColor:col,backgroundColor:alpha(col,0.25),borderWidth:3,tension:.35,spanGaps:true,pointRadius:3,order:1});
-      if(isRate) ds.push({label:(one?'':name+' ')+'emails sent',yAxisID:'ys',data:c.points.sent,borderColor:one?alpha(C.muted,0.8):alpha(col,0.6),backgroundColor:alpha(C.muted,0.12),fill:one,borderDash:one?[]:[5,4],borderWidth:1.5,pointRadius:0,tension:.35,order:2});
+    a.charts.forEach((c,i)=>{const col=one?main:palette[i%8];const name=c.segment.replace(/^(domain|inbox):/,'');
+      ds.push({label:isRate?name+' '+a.metric_labels[m].replace(' %',''):name+' emails sent',yAxisID:'y',data:c.points[m],borderColor:col,backgroundColor:alpha(col,0.15),fill:one,borderWidth:3.5,tension:.4,spanGaps:true,pointRadius:3,pointBackgroundColor:col,order:1});
+      if(isRate&&one) ds.push({label:'Emails sent',yAxisID:'ys',data:c.points.sent,borderColor:'#60a5fa',backgroundColor:alpha('#60a5fa',0.12),fill:true,borderWidth:2,pointRadius:0,tension:.4,order:2});
     });
-    const sc={y:{position:'left',beginAtZero:true,title:{display:true,text:a.metric_labels[m]},ticks:{callback:v=>isRate?v+'%':v}},x:{grid:{display:false}}};
-    if(isRate) sc.ys={position:'right',beginAtZero:true,grid:{display:false},title:{display:true,text:'Emails sent'}};
+    const sc={y:{position:'left',beginAtZero:true,ticks:{callback:v=>isRate?v+'%':v}},x:{grid:{display:false}}};
+    if(isRate&&one) sc.ys={position:'right',beginAtZero:true,grid:{display:false},ticks:{color:'#3b82f6'},title:{display:true,text:'Emails sent',color:'#3b82f6'}};
     askCharts.push(new Chart(div.querySelector('canvas'),{type:'line',data:{labels:a.charts[0].labels.map(prettyDay),datasets:ds},
       options:{responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},plugins:{legend:{position:'bottom',labels:{usePointStyle:true,boxWidth:8}},
-        tooltip:{callbacks:{label:c=>c.raw==null?`${c.dataset.label}: no emails sent`:`${c.dataset.label}: ${c.dataset.yAxisID==='ys'||!isRate?c.raw:fmt(c.raw)}`}}},scales:sc}}));
+        tooltip:{backgroundColor:'#111827',callbacks:{label:c=>c.raw==null?` ${c.dataset.label}: no emails sent`:` ${c.dataset.label}: ${c.dataset.yAxisID==='ys'||!isRate?c.raw:fmt(c.raw)}`}}},scales:sc}}));
   });
 }
 ['How did deliverability change in the last 7 days?','Gmail vs Outlook reply rate past 30 days',"Sarah's inboxes reply rate last 14 days",'Warmup spam for outlook inboxes last 7 days'].forEach(s=>{
@@ -209,6 +267,7 @@ async function ask(q){
 document.getElementById('askBtn').onclick=()=>ask();
 document.getElementById('q').onkeydown=e=>{if(e.key==='Enter')ask()};
 document.getElementById('seg').onchange=renderCharts;
+document.querySelectorAll('#range button').forEach(b=>b.onclick=()=>{range=+b.dataset.d;document.querySelectorAll('#range button').forEach(x=>x.classList.toggle('on',x===b));renderCharts()});
 document.getElementById('inbFilter').oninput=renderTables;
 document.getElementById('refresh').onclick=async()=>{await fetch('/api/refresh',{method:'POST'});setTimeout(load,1500)};
 load();

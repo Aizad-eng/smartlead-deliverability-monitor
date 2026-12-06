@@ -110,6 +110,8 @@ def answer(question):
         labels, pts = [], {m: [] for m in set(q['metrics']) | {'sent'}}
         step = 7 if q.get('group') == 'week' else 1
         for i in range(a, b, step):
+            if step == 1 and dt.date.fromisoformat(days[i]).weekday() >= 5:
+                continue  # no sending on weekends
             j = min(b, i + step)
             labels.append(days[i])
             t = tot(i, j) or {}

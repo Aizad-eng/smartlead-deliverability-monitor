@@ -10,6 +10,16 @@ app = Flask(__name__, static_folder='static')
 PASSWORD = os.environ.get('DASHBOARD_PASSWORD', '')
 REFRESH_HOUR = int(os.environ.get('REFRESH_HOUR_ET', '6'))
 _cache = {'data': None, 'at': 0}
+_limits = {'ask': [], 'refresh': []}
+
+
+def allowed(kind, n, per):
+    t = time.time()
+    _limits[kind] = [x for x in _limits[kind] if t - x < per]
+    if len(_limits[kind]) >= n:
+        return False
+    _limits[kind].append(t)
+    return True
 
 
 def auth(f):
@@ -59,6 +69,8 @@ def api_status():
 def api_refresh():
     if collector.state['running']:
         return jsonify(started=False, msg='Already running')
+    if not allowed('refresh', 1, 600):
+        return jsonify(started=False, msg='Refreshed less than 10 minutes ago'), 429
     threading.Thread(target=_run, daemon=True).start()
     return jsonify(started=True)
 
@@ -69,6 +81,8 @@ def api_ask():
     q = ((request.json or {}).get('question') or '').strip()[:500]
     if not q:
         return jsonify(error='Type a question'), 400
+    if not allowed('ask', 40, 3600):
+        return jsonify(error='Too many questions this hour, try again later'), 429
     try:
         return jsonify(answer(q))
     except Exception as e:
