@@ -69,7 +69,7 @@ def build():
     days = [start + dt.timedelta(days=i) for i in range(DAYS)]
     idx = {d: i for i, d in enumerate(days)}
     # segment -> metric -> daily counts
-    series = defaultdict(lambda: {k: [0] * DAYS for k in ('sent', 'rep', 'pos', 'b', 'sb')})
+    series = defaultdict(lambda: {k: [0] * DAYS for k in ('sent', 'new', 'rep', 'pos', 'b', 'sb')})  # new = first email to a lead
     lead_prov = defaultdict(lambda: [0, 0, 0, 0])  # sent, rep, pos, b over last 30 days
     seen_inbox = set()
     for r in c.execute('select * from emails where sent_time >= ?', ((start - dt.timedelta(days=1)).isoformat(),)):
@@ -98,7 +98,7 @@ def build():
             if by_hour:
                 hours[g]['sent'][local.hour] += 1; hours[g]['rep'][local.hour] += rep
             x = series[g]
-            x['sent'][i] += 1; x['rep'][i] += rep; x['pos'][i] += pos
+            x['sent'][i] += 1; x['new'][i] += int(r['seq'] == 1); x['rep'][i] += rep; x['pos'][i] += pos
             x['b'][i] += r['bounced']; x['sb'][i] += r['sender_bounce']
         if (today - d).days < 30:
             lp = mx.get(r['lead_email'].split('@')[-1], 'Unknown')

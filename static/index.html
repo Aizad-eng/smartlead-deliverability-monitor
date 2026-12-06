@@ -91,7 +91,7 @@ tbody tr:hover{filter:brightness(.97)}
     <span class="range" id="range"><button data-d="7">7 days</button> <button data-d="14" class="on">14 days</button> <button data-d="30">30 days</button> <button data-d="60">60 days</button> <button data-d="90">90 days</button></span>
     <span class="sub" id="segInfo"></span>
   </div>
-  <div class="legend"><span><i style="background:#bfdbfe;height:12px"></i>Light blue bars = emails sent</span><span><i style="background:#2563eb;height:12px"></i>Dark blue bars = unique leads contacted</span><span><i style="background:var(--green)"></i>Green line = % of those emails that got a reply</span></div>
+  <div class="legend"><span><i style="background:#2563eb;height:12px"></i>Dark blue = first emails (new leads)</span><span><i style="background:#bfdbfe;height:12px"></i>Light blue = follow-ups</span><span>Whole bar = emails sent</span><span><i style="background:var(--green)"></i>Green line = % of those emails that got a reply</span></div>
   <div class="chart"><canvas id="cReply"></canvas></div>
   <p class="note" id="replyNote"></p>
 </div>
@@ -206,7 +206,7 @@ function renderCharts(){
   days.forEach(i=>{const d=new Date(D.days[i]+'T12:00:00');const mon=new Date(d);mon.setDate(d.getDate()-((d.getDay()+6)%7));
     const key=weekly?mon.toISOString().slice(0,10):D.days[i];
     let bk=buckets.find(b=>b.key===key);if(!bk){bk={key,label:weekly?'Week of '+prettyDay(key):prettyDay(D.days[i]),idx:[]};buckets.push(bk)}bk.idx.push(i)});
-  const sum=(bk,k)=>bk.idx.reduce((a,i)=>a+x[k][i],0);
+  const sum=(bk,k)=>bk.idx.reduce((a,i)=>a+((x[k]||[])[i]||0),0);
 
   const pend=[...pendingIdx].map(i=>prettyDay(D.days[i])).join(' and ');
   if(weekly&&buckets.length>1&&buckets[0].idx.length<5)buckets.shift();  // whole weeks only, so the first bar isn't a half week
@@ -214,6 +214,7 @@ function renderCharts(){
   const first=buckets.length?D.days[buckets[0].idx[0]]:null,last=buckets.length?D.days[buckets.at(-1).idx.at(-1)]:null;
   document.getElementById('segInfo').textContent=first?`${buckets.reduce((a,bk)=>a+sum(bk,'sent'),0).toLocaleString()} emails sent from ${prettyDay(first)} to ${prettyDay(last)}`:'No emails sent in this period';
   const sent=buckets.map(bk=>sum(bk,'sent'));
+  const newL=buckets.map(bk=>sum(bk,'new'));
   const rate=k=>buckets.map(bk=>{const n=sum(bk,'sent');return n===0?0:n>=20?sum(bk,k)/n*100:null});  // no emails = drop to 0
   const noSend=buckets.map(bk=>sum(bk,'sent')===0);
   document.getElementById('replyNote').textContent=(weekly?'Each bar is one week (Mon–Fri). ':'Each bar is one day. ')+
@@ -221,15 +222,16 @@ function renderCharts(){
   replyChart&&replyChart.destroy();bounceChart&&bounceChart.destroy();
   const make=(canvas,k,color,name,withLeads)=>new Chart(document.getElementById(canvas),{data:{labels:buckets.map(b=>b.label),datasets:[
       {type:'line',label:name,yAxisID:'y',data:rate(k),noSend,cubicInterpolationMode:'monotone',borderColor:color,backgroundColor:color,borderWidth:3,pointRadius:5,pointHoverRadius:7,tension:.25,spanGaps:true,order:1},
-      {type:'bar',label:'Emails sent',yAxisID:'ys',data:sent,backgroundColor:'#bfdbfe',hoverBackgroundColor:'#93c5fd',borderRadius:4,order:2},
-      ...(withLeads?[{type:'bar',label:'Unique leads',yAxisID:'ys',data:buckets.map(()=>null),backgroundColor:'#2563eb',hoverBackgroundColor:'#1d4ed8',borderRadius:4,order:3}]:[])]},
+      ...(withLeads?[{type:'bar',label:'New leads',yAxisID:'ys',stack:'e',data:newL,backgroundColor:'#2563eb',hoverBackgroundColor:'#1d4ed8',order:2},
+        {type:'bar',label:'Follow-ups',yAxisID:'ys',stack:'e',data:sent.map((v,i)=>v-newL[i]),backgroundColor:'#bfdbfe',hoverBackgroundColor:'#93c5fd',borderRadius:{topLeft:4,topRight:4},order:3}]
+      :[{type:'bar',label:'Emails sent',yAxisID:'ys',data:sent,backgroundColor:'#bfdbfe',hoverBackgroundColor:'#93c5fd',borderRadius:4,order:2}])]},
     options:{responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},layout:{padding:{top:18}},
       plugins:{legend:{display:false},tooltip:{backgroundColor:'#111827',padding:10,callbacks:{
-        label:c=>{const bk=buckets[c.dataIndex];if(c.dataset.label==='Unique leads')return c.raw==null?' Unique leads: loading…':` Unique leads contacted: ${c.raw.toLocaleString()}`;if(c.dataset.type==='bar')return ` Emails sent: ${c.raw.toLocaleString()}`;
+        label:c=>{const bk=buckets[c.dataIndex];if(c.dataset.label==='New leads')return ` First emails (new leads): ${c.raw.toLocaleString()}`;if(c.dataset.label==='Follow-ups')return ` Follow-ups: ${c.raw.toLocaleString()}  (total ${sent[c.dataIndex].toLocaleString()} emails)`;if(c.dataset.type==='bar')return ` Emails sent: ${c.raw.toLocaleString()}`;
           if(noSend[c.dataIndex])return ` No emails sent`;if(c.raw==null)return ` ${name}: not enough emails yet`;return ` ${name}: ${fmt(c.raw)} (${sum(bk,k)} of ${sum(bk,'sent')} emails)`}}}},
       scales:{y:{position:'left',beginAtZero:true,grace:'25%',ticks:{callback:v=>v+'%',color},title:{display:true,text:name,color,font:{weight:'bold'}}},
-        ys:{position:'right',beginAtZero:true,grid:{display:false},ticks:{color:'#3b82f6'},title:{display:true,text:withLeads?'Emails / leads':'Emails sent',color:'#3b82f6',font:{weight:'bold'}}},
-        x:{grid:{display:false}}}}});
+        ys:{position:'right',stacked:true,beginAtZero:true,grid:{display:false},ticks:{color:'#3b82f6'},title:{display:true,text:'Emails sent',color:'#3b82f6',font:{weight:'bold'}}},
+        x:{stacked:true,grid:{display:false}}}}});
   replyChart=make('cReply','rep',C.green,'Reply rate',true);
   loadLeads(seg,buckets,first?`${buckets.reduce((a,bk)=>a+sum(bk,'sent'),0).toLocaleString()} emails sent`:null,first&&`from ${prettyDay(first)} to ${prettyDay(last)}`);
   bounceChart=make('cBounce','b',C.red,'Bounce rate');
@@ -244,7 +246,6 @@ async function loadLeads(seg,buckets,emailsTxt,datesTxt){
   try{
     const r=await (await fetch(`api/leads?seg=${encodeURIComponent(seg)}&spans=${spans}`)).json();
     if(my!==leadsReq||chart!==replyChart)return;
-    chart.data.datasets[2].data=r.spans;chart.update();
     if(emailsTxt)document.getElementById('segInfo').textContent=`${emailsTxt} to ${r.total.toLocaleString()} unique leads ${datesTxt}`;
   }catch(e){}
 }
