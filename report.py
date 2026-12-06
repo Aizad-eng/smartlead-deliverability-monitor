@@ -7,6 +7,7 @@ from collector import db
 
 TZ = ZoneInfo('America/New_York')
 POS = {'Interested', 'Meeting Request', 'Information Request'}
+AUTO = {'Out Of Office'}  # auto-replies: not counted as replies
 DAYS = 90          # chart range
 LAG = 2            # last days whose replies are still coming in
 RECENT = 7         # verdict window
@@ -88,7 +89,7 @@ def build():
         if s:
             segs += ['domain:' + s.split('@')[-1], 'inbox:' + s]
             seen_inbox.add(s)
-        rep = int(bool(r['reply_time']) and not r['bounced'])
+        rep = int(bool(r['reply_time']) and not r['bounced'] and r['category'] not in AUTO)
         pos = int(rep and (r['category'] in POS))
         lead = r['lead_email'].lower()
         local = dt.datetime.fromisoformat(r['sent_time'].replace('Z', '+00:00')).astimezone(TZ)
