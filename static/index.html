@@ -199,10 +199,14 @@ function renderCharts(){
     const key=weekly?mon.toISOString().slice(0,10):D.days[i];
     let bk=buckets.find(b=>b.key===key);if(!bk){bk={key,label:weekly?'Week of '+prettyDay(key):prettyDay(D.days[i]),idx:[]};buckets.push(bk)}bk.idx.push(i)});
   const sum=(bk,k)=>bk.idx.reduce((a,i)=>a+x[k][i],0);
+
+  const pend=[...pendingIdx].map(i=>prettyDay(D.days[i])).join(' and ');
+  if(weekly&&buckets.length>1&&buckets[0].idx.length<5)buckets.shift();  // whole weeks only, so the first bar isn't a half week
+  while(buckets.length&&!sum(buckets[0],'sent'))buckets.shift();  // no empty bars before sending started
+  const first=buckets.length?D.days[buckets[0].idx[0]]:null,last=buckets.length?D.days[buckets.at(-1).idx.at(-1)]:null;
+  document.getElementById('segInfo').textContent=first?`${buckets.reduce((a,bk)=>a+sum(bk,'sent'),0).toLocaleString()} emails sent from ${prettyDay(first)} to ${prettyDay(last)}`:'No emails sent in this period';
   const sent=buckets.map(bk=>sum(bk,'sent'));
   const rate=k=>buckets.map(bk=>{const n=sum(bk,'sent');return n>=20?sum(bk,k)/n*100:null});
-  const pend=[...pendingIdx].map(i=>prettyDay(D.days[i])).join(' and ');
-  document.getElementById('segInfo').textContent=`${x.sent.slice(today-16,today).reduce((a,b)=>a+b,0).toLocaleString()} emails in the last 14 days`;
   document.getElementById('replyNote').textContent=(weekly?'Each bar is one week (Mon–Fri). ':'Each bar is one day. ')+
     `${pend} are the newest days: their reply rate will still go up a bit as late replies come in.`;
   replyChart&&replyChart.destroy();bounceChart&&bounceChart.destroy();
