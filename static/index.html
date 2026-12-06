@@ -88,18 +88,19 @@ tbody tr:hover{filter:brightness(.97)}
   <h2>Emails sent vs reply rate</h2>
   <div class="controls">
     <select id="seg"></select>
-    <span class="range" id="range"><button data-d="7">7 days</button> <button data-d="14">14 days</button> <button data-d="30">30 days</button> <button data-d="60" class="on">60 days</button> <button data-d="90">90 days</button></span>
+    <span class="range" id="range"><button data-d="7">7 days</button> <button data-d="14" class="on">14 days</button> <button data-d="30">30 days</button> <button data-d="60">60 days</button> <button data-d="90">90 days</button></span>
     <span class="sub" id="segInfo"></span>
   </div>
+  <div class="legend"><span><i style="background:#93c5fd;height:12px"></i>Blue bars = emails sent</span><span><i style="background:var(--green)"></i>Green line = % of those emails that got a reply</span></div>
   <div class="chart"><canvas id="cReply"></canvas></div>
-  <div class="legend"><span><i style="background:var(--green)"></i>Reply rate, at or above its 4-week average</span><span><i style="background:var(--red)"></i>Reply rate, below its 4-week average</span><span><i style="background:#93c5fd"></i>Emails sent per day</span><span><i style="background:var(--grey)"></i>4-week average</span></div>
+  <p class="note" id="replyNote"></p>
 </div>
 
 <div class="panel">
   <h2>Emails sent vs bounce rate</h2>
-  <div class="chart" style="height:260px"><canvas id="cBounce"></canvas></div>
-  <div class="legend"><span><i style="background:var(--green)"></i>Bounce rate, at or below its 4-week average</span><span><i style="background:var(--red)"></i>Bounce rate, above its 4-week average</span><span><i style="background:#93c5fd"></i>Emails sent per day</span></div>
-  <p class="note">Weekends are left out. All curves are averages over the last 5 sending days (one work week), so single days don't make them jump. The last 2 sending days are left off the rate curves (or shown dashed grey in the 7 and 14 day views) because replies are still coming in.</p>
+  <div class="legend"><span><i style="background:#93c5fd;height:12px"></i>Blue bars = emails sent</span><span><i style="background:var(--red)"></i>Red line = % of those emails that bounced</span></div>
+  <div class="chart" style="height:280px"><canvas id="cBounce"></canvas></div>
+  <p class="note">Weekends are left out (we don't send then).</p>
 </div>
 
 <div class="panel">
@@ -132,7 +133,7 @@ const fmt=v=>v==null?'–':v.toFixed(2)+'%';
 const fmt1=v=>v==null?'–':v.toFixed(1)+'%';
 const provColor=s=>s.includes('Gmail')?C.gmail:s.includes('Outlook')?C.outlook:C.grey;
 const prettyDay=d=>new Date(d+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric'});
-let D,replyChart,bounceChart,askCharts=[],range=60;
+let D,replyChart,bounceChart,askCharts=[],range=14;
 
 async function load(){
   const r=await fetch('/api/data');D=await r.json();
@@ -171,50 +172,45 @@ function renderSelect(){
 }
 
 const roll=(arr,k)=>arr.map((_,i)=>arr.slice(Math.max(0,i-k+1),i+1).reduce((a,b)=>a+b,0));
+// draws the % value above every point of the line, so nobody has to hover
+const valueLabels={id:'valueLabels',afterDatasetsDraw(ch){const ds=ch.data.datasets[0],meta=ch.getDatasetMeta(0);if(!ds||meta.hidden)return;
+  const {ctx}=ch;ctx.save();ctx.font='bold 12px '+Chart.defaults.font.family;ctx.textAlign='center';ctx.fillStyle=ds.borderColor;
+  meta.data.forEach((pt,i)=>{const v=ds.data[i];if(v==null)return;ctx.fillText(v.toFixed(1)+'%',pt.x,pt.y-10)});ctx.restore()}};
+Chart.register(valueLabels);
+
 function renderCharts(){
   const seg=document.getElementById('seg').value,x=D.series[seg];if(!x)return;
-  const N=D.days.length,lag=D.lag;
-  // weekdays only: Saturday and Sunday are dropped from every curve (we don't send then)
+  const today=D.days.length;
+  // sending days only (Mon-Fri)
   const wd=D.days.map((d,i)=>[d,i]).filter(([d])=>{const w=new Date(d+'T12:00:00').getDay();return w!==0&&w!==6}).map(([,i])=>i);
-  const pick=a=>wd.map(i=>a[i]);
-  const X={sent:pick(x.sent),rep:pick(x.rep),b:pick(x.b)};
-  const n=wd.length,start=Math.max(0,n-Math.round(range*5/7));
-  const s7=roll(X.sent,5),r7=roll(X.rep,5),b7=roll(X.b,5),s28=roll(X.sent,20),r28=roll(X.rep,20),b28=roll(X.b,20);
-  const daily=range<=14;               // short views: each point is that day's own numbers
-  const pending=i=>i>=n-lag;           // last 2 sending days: replies still coming in
-  const ok=i=>!pending(i)&&s7[i]>=20;
-  const rateOf=(k,k7)=>daily?X[k].map((v,i)=>X.sent[i]?v/X.sent[i]*100:null):k7.map((v,i)=>ok(i)?v/s7[i]*100:null);
-  // 4-week baseline (20 sending days) ending the week before each day
-  const base=(k28)=>k28.map((v,i)=>{const j=i-5;return j>=19&&s28[j]>=50&&(daily||!pending(i))?k28[j]/s28[j]*100:null});
-  const sends=daily?X.sent:s7.map(v=>Math.round(v/5));
-  const cut=a=>a.slice(start),labels=wd.slice(start).map(i=>prettyDay(D.days[i]));
-  const sentTot=x.sent.slice(N-lag-14,N-lag).reduce((a,b)=>a+b,0);
-  document.getElementById('segInfo').textContent=`${sentTot.toLocaleString()} emails in the last 14 days`+(daily?' · each point is one day; dashed grey = replies still coming in':'');
+  const pendingIdx=new Set(wd.slice(-D.lag));  // last 2 sending days: replies still coming in
+  const weekly=range>14;
+  const days=wd.slice(-Math.round(range*5/7));
+  // buckets: one per day, or one per Mon-Fri week
+  const buckets=[];
+  days.forEach(i=>{const d=new Date(D.days[i]+'T12:00:00');const mon=new Date(d);mon.setDate(d.getDate()-((d.getDay()+6)%7));
+    const key=weekly?mon.toISOString().slice(0,10):D.days[i];
+    let bk=buckets.find(b=>b.key===key);if(!bk){bk={key,label:weekly?'Week of '+prettyDay(key):prettyDay(D.days[i]),idx:[]};buckets.push(bk)}bk.idx.push(i)});
+  const sum=(bk,k,skipPending)=>bk.idx.filter(i=>!(skipPending&&pendingIdx.has(i))).reduce((a,i)=>a+x[k][i],0);
+  const sent=buckets.map(bk=>sum(bk,'sent'));
+  const rate=k=>buckets.map(bk=>{const n=sum(bk,'sent',true);return n>=20?sum(bk,k,true)/n*100:null});
+  const pend=[...pendingIdx].map(i=>prettyDay(D.days[i])).join(' and ');
+  document.getElementById('segInfo').textContent=`${x.sent.slice(today-16,today).reduce((a,b)=>a+b,0).toLocaleString()} emails in the last 14 days`;
+  document.getElementById('replyNote').textContent=(weekly?'Each bar is one week (Mon–Fri). ':'Each bar is one day. ')+
+    `Emails sent on ${pend} are left out of the line for now: replies to them are still coming in.`;
   replyChart&&replyChart.destroy();bounceChart&&bounceChart.destroy();
-  const make=(canvas,k,k7,k28,higherBetter,max,name)=>{
-    const rate=cut(rateOf(k,k7)),bl=cut(base(k28)),pend=i=>pending(i+start);
-    const good=i=>bl[i]==null||rate[i]==null?true:(higherBetter?rate[i]>=bl[i]:rate[i]<=bl[i]);
-    const colorAt=i=>pend(i)?C.grey:good(i)?C.green:C.red;
-    return new Chart(document.getElementById(canvas),{data:{labels,datasets:[
-      {type:'line',label:name,yAxisID:'y',data:rate,borderWidth:4,pointRadius:daily?5:0,pointHoverRadius:6,pointBackgroundColor:rate.map((_,i)=>colorAt(i)),pointBorderWidth:0,
-        tension:daily?.3:.4,spanGaps:daily,order:1,
-        segment:{borderColor:c=>colorAt(c.p1DataIndex),borderDash:c=>pend(c.p1DataIndex)?[6,5]:undefined},borderColor:C.green,
-        fill:{target:'origin'},backgroundColor:(c)=>{const ch=c.chart,a=ch.chartArea;if(!a)return 'transparent';const g=ch.ctx.createLinearGradient(0,a.top,0,a.bottom);g.addColorStop(0,alpha(higherBetter?C.green:C.red,0.18));g.addColorStop(1,alpha(higherBetter?C.green:C.red,0));return g}},
-      {type:'line',label:'4-week average',yAxisID:'y',data:bl,borderColor:C.grey,borderDash:[6,5],borderWidth:2,pointRadius:0,tension:.4,order:2},
-      {type:'line',label:'Emails sent per day',yAxisID:'ys',data:cut(sends),borderColor:'#60a5fa',backgroundColor:alpha('#60a5fa',0.15),fill:true,borderWidth:2,pointRadius:0,tension:daily?.3:.4,order:3}]},
-      options:{responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},
-        plugins:{legend:{display:false},tooltip:{backgroundColor:'#111827',padding:10,callbacks:{
-          title:c=>c[0].label+(pend(c[0].dataIndex)?' (replies still coming in)':''),
-          label:c=>{const i=c.dataIndex+start;
-            if(c.dataset.yAxisID==='ys')return daily?` Emails sent: ${c.raw}`:` Emails sent: ~${c.raw}/day (${x.sent[wd[i]]} that day)`;
-            if(c.raw==null)return c.datasetIndex===0&&daily?' No emails sent':null;
-            return c.datasetIndex===0&&daily?` ${name}: ${fmt(c.raw)} (${X[k][i]} of ${X.sent[i]})`:` ${c.dataset.label}: ${fmt(c.raw)}`}}}},
-        scales:{y:{position:'left',beginAtZero:true,suggestedMax:max,ticks:{callback:v=>v+'%'},title:{display:true,text:name,color:higherBetter?C.green:C.red,font:{weight:'bold'}}},
-          ys:{position:'right',beginAtZero:true,grid:{display:false},ticks:{color:'#3b82f6'},title:{display:true,text:'Emails sent / day',color:'#3b82f6',font:{weight:'bold'}}},
-          x:{grid:{display:false},ticks:{maxTicksLimit:10}}}}});
-  };
-  replyChart=make('cReply','rep',r7,r28,true,5,'Reply rate');
-  bounceChart=make('cBounce','b',b7,b28,false,3,'Bounce rate');
+  const make=(canvas,k,color,name)=>new Chart(document.getElementById(canvas),{data:{labels:buckets.map(b=>b.label),datasets:[
+      {type:'line',label:name,yAxisID:'y',data:rate(k),borderColor:color,backgroundColor:color,borderWidth:3,pointRadius:5,pointHoverRadius:7,tension:.25,spanGaps:true,order:1},
+      {type:'bar',label:'Emails sent',yAxisID:'ys',data:sent,backgroundColor:'#bfdbfe',hoverBackgroundColor:'#93c5fd',borderRadius:4,order:2}]},
+    options:{responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},layout:{padding:{top:18}},
+      plugins:{legend:{display:false},tooltip:{backgroundColor:'#111827',padding:10,callbacks:{
+        label:c=>{const bk=buckets[c.dataIndex];if(c.dataset.type==='bar')return ` Emails sent: ${c.raw.toLocaleString()}`;
+          if(c.raw==null)return ` ${name}: not enough emails yet`;return ` ${name}: ${fmt(c.raw)} (${sum(bk,k,true)} of ${sum(bk,'sent',true)} emails)`}}}},
+      scales:{y:{position:'left',beginAtZero:true,grace:'25%',ticks:{callback:v=>v+'%',color},title:{display:true,text:name,color,font:{weight:'bold'}}},
+        ys:{position:'right',beginAtZero:true,grid:{display:false},ticks:{color:'#3b82f6'},title:{display:true,text:'Emails sent',color:'#3b82f6',font:{weight:'bold'}}},
+        x:{grid:{display:false}}}}});
+  replyChart=make('cReply','rep',C.green,'Reply rate');
+  bounceChart=make('cBounce','b',C.red,'Bounce rate');
 }
 
 function counts(id,rows){
