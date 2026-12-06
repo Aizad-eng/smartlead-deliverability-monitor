@@ -8,7 +8,7 @@ import os, json, datetime as dt
 import requests
 
 from collector import db
-from report import build, TZ
+from report import build, TZ, people
 
 MODEL = os.environ.get('OPENAI_MODEL', 'gpt-4o-mini')
 METRICS = {'reply': 'Reply rate %', 'positive': 'Positive reply rate %', 'bounce': 'Bounce rate %',
@@ -92,9 +92,11 @@ def answer(question):
             k = {m: sum(x[m][i:j]) for m in ('sent', 'rep', 'pos', 'b', 'sb')}
             ws, wp = sum(v[0] for v in w[i:j]), sum(v[1] for v in w[i:j])
             n = k['sent']
-            return {'sent': n, 'replies': k['rep'], 'positive': k['pos'], 'bounces': k['b'],
-                    'reply': round(k['rep'] / n * 100, 2) if n else None,
-                    'positive_rate': round(k['pos'] / n * 100, 2) if n else None,
+            # reply rate counts people: leads who really replied (no out-of-office) / unique leads emailed
+            L, R, P = people(s, days[i], days[j - 1]) if j > i else (0, 0, 0)
+            return {'sent': n, 'leads_contacted': L, 'leads_replied': R, 'leads_positive': P, 'bounces': k['b'],
+                    'reply': round(R / L * 100, 2) if L else None,
+                    'positive_rate': round(P / L * 100, 2) if L else None,
                     'bounce': round(k['b'] / n * 100, 2) if n else None,
                     'sender_bounce': round(k['sb'] / n * 100, 2) if n else None,
                     'warmup_sent': ws, 'warmup_spam': round(wp / ws * 100, 2) if ws else None}
@@ -102,7 +104,7 @@ def answer(question):
         change = None
         if cur and prev and cur['sent'] >= 50 and prev['sent'] >= 50:
             from report import z_test
-            z = z_test(cur['replies'], cur['sent'], prev['replies'], prev['sent'])
+            z = z_test(cur['leads_replied'], cur['leads_contacted'], prev['leads_replied'], prev['leads_contacted'])
             change = 'reply rate clearly lower (not noise)' if z < -1.96 else 'reply rate clearly higher (not noise)' if z > 1.96 else 'reply rate change is within normal noise'
         results.append({'segment': s.replace('domain:', 'domain ').replace('inbox:', 'inbox '), 'period': cur,
                         'previous_period': prev, 'reply_change': change})
@@ -124,7 +126,7 @@ def answer(question):
     text = openai([
         {'role': 'system', 'content': 'Answer the user\'s question about email deliverability in 2-5 short plain sentences. '
          'Use ONLY the numbers in the JSON. Say "not enough sends to tell" when a period has fewer than 50 emails sent. '
-         'Name each segment you talk about. For reply rate changes use the reply_change field as the verdict; do not judge noise yourself. '
+         'Reply rate means leads who replied (out-of-office not counted) divided by unique leads emailed; when you give a reply rate, give it as leads_replied of leads_contacted (e.g. "70 of 2,992 leads"), not next to emails sent. Name each segment you talk about. For reply rate changes use the reply_change field as the verdict; do not judge noise yourself. '
          'Mention warmup_spam when it is 5% or more (warmup emails landing in spam is a deliverability warning). '
          'No preamble, no bullet lists, no em dashes. ' + lag_note},
         {'role': 'user', 'content': json.dumps({'question': question, 'from': days[a], 'to': days[b - 1],

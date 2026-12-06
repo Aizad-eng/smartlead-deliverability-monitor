@@ -32,26 +32,36 @@ def rate(k, n):
     return round(k / n * 100, 2) if n else None
 
 
-LEADS = {}  # segment -> date -> set of lead emails, filled by build(); used for unique-lead counts
+PEOPLE = {}  # segment -> date -> {'c': leads emailed, 'r': leads who really replied, 'p': positive}; filled by build()
+
+
+def people(seg, a, b):
+    """Unique leads emailed between dates a and b (inclusive, ISO strings), and how many of them replied / were positive."""
+    c, r, p = set(), set(), set()
+    for d, v in PEOPLE.get(seg, {}).items():
+        if a <= d <= b:
+            c |= v['c']; r |= v['r']; p |= v['p']
+    return len(c), len(r), len(p)
 
 
 def unique_leads(seg, spans):
-    """Unique leads emailed in each (from, to) date span, plus across all spans."""
-    by_day = LEADS.get(seg, {})
-    out, allset = [], set()
+    """[contacted, replied] for each (from, to) date span, plus across all spans together."""
+    by_day = PEOPLE.get(seg, {})
+    out, ac, ar = [], set(), set()
     for a, b in spans:
-        u = set()
-        for d, leads in by_day.items():
+        c, r = set(), set()
+        for d, v in by_day.items():
             if a <= d <= b:
-                u |= leads
-        out.append(len(u)); allset |= u
-    return out, len(allset)
+                c |= v['c']; r |= v['r']
+        out.append([len(c), len(r)]); ac |= c; ar |= r
+    return out, [len(ac), len(ar)]
 
 
 def build():
-    global LEADS
+    global PEOPLE
     c = db()
-    leads_new = defaultdict(lambda: defaultdict(set))
+    people_new = defaultdict(lambda: defaultdict(lambda: {'c': set(), 'r': set(), 'p': set()}))
+    prov_people = defaultdict(lambda: {'c': set(), 'r': set(), 'p': set()})  # lead mail provider, last 30 days
     hours = defaultdict(lambda: {'sent': [0] * 24, 'rep': [0] * 24})  # send hour (ET), Mon-Fri, last 60 days
     accts = {r['email']: dict(r) for r in c.execute('select * from accounts')}
     for a in accts.values():
@@ -95,7 +105,10 @@ def build():
         local = dt.datetime.fromisoformat(r['sent_time'].replace('Z', '+00:00')).astimezone(TZ)
         by_hour = (today - d).days < 60 and local.weekday() < 5
         for g in segs:
-            leads_new[g][d.isoformat()].add(lead)
+            pv = people_new[g][d.isoformat()]
+            pv['c'].add(lead)
+            if rep: pv['r'].add(lead)
+            if pos: pv['p'].add(lead)
             if by_hour:
                 hours[g]['sent'][local.hour] += 1; hours[g]['rep'][local.hour] += rep
             x = series[g]
@@ -104,30 +117,36 @@ def build():
         if (today - d).days < 30:
             lp = mx.get(r['lead_email'].split('@')[-1], 'Unknown')
             v = lead_prov[lp]; v[0] += 1; v[1] += rep; v[2] += pos; v[3] += r['bounced']
+            pp = prov_people[lp]; pp['c'].add(lead)
+            if rep: pp['r'].add(lead)
+            if pos: pp['p'].add(lead)
 
-    LEADS = leads_new
+    PEOPLE = people_new
     end_i = DAYS - LAG  # exclusive: days still filling in are left out of verdicts
 
-    def window(x, n, back=0):
+    def window(x, n, back=0, seg=None):
         a, b = max(0, end_i - back - n), end_i - back
-        return {k: sum(x[k][a:b]) for k in ('sent', 'rep', 'pos', 'b', 'sb')}
+        out = {k: sum(x[k][a:b]) for k in ('sent', 'rep', 'pos', 'b', 'sb')}
+        # reply numbers count people: unique leads emailed, and how many of them replied
+        out['leads'], out['rleads'], out['pleads'] = people(seg, days[a].isoformat(), days[b - 1].isoformat()) if b > a else (0, 0, 0)
+        return out
 
     def verdict(seg):
         x = series.get(seg)
         if not x:
             return None
-        r, p = window(x, RECENT), window(x, BASE, RECENT)
+        r, p = window(x, RECENT, 0, seg), window(x, BASE, RECENT, seg)
         out = {'segment': seg, 'recent': r, 'before': p,
-               'reply_now': rate(r['rep'], r['sent']), 'reply_before': rate(p['rep'], p['sent']),
+               'reply_now': rate(r['rleads'], r['leads']), 'reply_before': rate(p['rleads'], p['leads']),
                'bounce_now': rate(r['b'], r['sent']), 'bounce_before': rate(p['b'], p['sent']),
-               'pos_now': rate(r['pos'], r['sent']), 'pos_before': rate(p['pos'], p['sent'])}
+               'pos_now': rate(r['pleads'], r['leads']), 'pos_before': rate(p['pleads'], p['leads'])}
         if r['sent'] < 100 or p['sent'] < 100:
             out.update(status='Not enough sends', why='Fewer than 100 emails in one of the two periods.')
             return out
-        zr = z_test(r['rep'], r['sent'], p['rep'], p['sent'])
+        zr = z_test(r['rleads'], r['leads'], p['rleads'], p['leads'])
         zb = z_test(r['b'], r['sent'], p['b'], p['sent'])
         why = []
-        rn, rb = r['rep'] / r['sent'], p['rep'] / p['sent']
+        rn, rb = r['rleads'] / max(r['leads'], 1), p['rleads'] / max(p['leads'], 1)
         bn, bb = r['b'] / r['sent'], p['b'] / p['sent']
         dropping = (rb and rn < rb * 0.7 and zr < -1.64)
         bouncing = (bn - bb > 0.01 and zb > 1.64)
@@ -151,7 +170,7 @@ def build():
             x = series.get(f'{kind}:{key}')
             if not x:
                 continue
-            r, p = window(x, TABLE_RECENT), window(x, BASE, TABLE_RECENT)
+            r, p = window(x, TABLE_RECENT, 0, f'{kind}:{key}'), window(x, BASE, TABLE_RECENT, f'{kind}:{key}')
             if kind == 'domain':
                 members = [a for a in accts.values() if a['domain'] == key]
             else:
@@ -162,8 +181,8 @@ def build():
             ws = [warm[a['email']] for a in members]
             wsent, wspam = sum(w[0] for w in ws), sum(w[1] for w in ws)
             row = {'key': key, 'provider': prov, 'purple': purple, 'inboxes': len(members) if kind == 'domain' else None,
-                   'sent': r['sent'], 'replies': r['rep'], 'positive': r['pos'],
-                   'reply': rate(r['rep'], r['sent']), 'reply_before': rate(p['rep'], p['sent']),
+                   'sent': r['sent'], 'leads': r['leads'], 'replies': r['rleads'], 'positive': r['pleads'],
+                   'reply': rate(r['rleads'], r['leads']), 'reply_before': rate(p['rleads'], p['leads']),
                    'bounce': rate(r['b'], r['sent']), 'sender_bounce': rate(r['sb'], r['sent']),
                    'warmup_rep': round(sum(reps) / len(reps)) if reps else None,
                    'warmup_spam': rate(wspam, wsent), 'sent_before': p['sent']}
@@ -176,11 +195,11 @@ def build():
                 reasons.append(f"blocked by servers on {row['sender_bounce']}% of sends"); level = 2
             if row['warmup_spam'] is not None and row['warmup_spam'] >= 5:
                 reasons.append(f"{row['warmup_spam']}% of warmup landed in spam"); level = 2
-            if r['sent'] >= 100 and r['rep'] == 0:
-                reasons.append(f"0 replies from {r['sent']} sends"); level = 2
+            if r['sent'] >= 100 and r['rleads'] == 0:
+                reasons.append(f"0 replies from {r['leads']} leads ({r['sent']} emails)"); level = 2
             if r['b'] / r['sent'] >= 0.03:
                 reasons.append(f"bounce rate {row['bounce']}%"); level = max(level, 1)
-            if p['sent'] >= 60 and p['rep'] and r['rep'] / r['sent'] < 0.5 * p['rep'] / p['sent']:
+            if p['sent'] >= 60 and p['rleads'] and r['rleads'] / max(r['leads'], 1) < 0.5 * p['rleads'] / p['leads']:
                 reasons.append(f"replies down from {row['reply_before']}% to {row['reply']}%"); level = max(level, 1)
             if row['warmup_rep'] is not None and row['warmup_rep'] < 90:
                 reasons.append(f"warmup reputation {row['warmup_rep']}%"); level = max(level, 1)
@@ -199,7 +218,9 @@ def build():
         'hours': dict(hours),
         'domains': unit_rows('domain', domains),
         'inboxes': unit_rows('inbox', sorted(seen_inbox)),
-        'lead_providers': sorted([{'provider': k, 'sent': v[0], 'reply': rate(v[1], v[0]), 'positive': rate(v[2], v[0]),
+        'lead_providers': sorted([{'provider': k, 'sent': v[0], 'leads': len(prov_people[k]['c']),
+                                   'reply': rate(len(prov_people[k]['r']), len(prov_people[k]['c'])),
+                                   'positive': rate(len(prov_people[k]['p']), len(prov_people[k]['c'])),
                                    'bounce': rate(v[3], v[0])} for k, v in lead_prov.items()], key=lambda r: -r['sent']),
         'coverage': {'emails': c.execute('select count(*) from emails').fetchone()[0],
                      'leads_with_sender': len(senders), 'campaigns': len(camps)},
