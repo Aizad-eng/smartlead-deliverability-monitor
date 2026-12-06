@@ -3,7 +3,7 @@ from functools import wraps
 from flask import Flask, jsonify, request, Response, send_from_directory
 
 import collector
-from report import build, TZ
+from report import build, TZ, unique_leads
 from ask import answer
 
 app = Flask(__name__, static_folder='static')
@@ -55,6 +55,16 @@ def api_data():
     d = dict(data())
     d['status'] = collector.state
     return jsonify(d)
+
+
+@app.get('/api/leads')
+@auth
+def api_leads():
+    data()
+    seg = request.args.get('seg', 'All')
+    spans = [tuple(x.split('_')) for x in request.args.get('spans', '').split(',') if '_' in x][:200]
+    counts, total = unique_leads(seg, spans)
+    return jsonify(spans=counts, total=total)
 
 
 @app.get('/api/status')

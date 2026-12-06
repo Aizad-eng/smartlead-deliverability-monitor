@@ -31,8 +31,26 @@ def rate(k, n):
     return round(k / n * 100, 2) if n else None
 
 
+LEADS = {}  # segment -> date -> set of lead emails, filled by build(); used for unique-lead counts
+
+
+def unique_leads(seg, spans):
+    """Unique leads emailed in each (from, to) date span, plus across all spans."""
+    by_day = LEADS.get(seg, {})
+    out, allset = [], set()
+    for a, b in spans:
+        u = set()
+        for d, leads in by_day.items():
+            if a <= d <= b:
+                u |= leads
+        out.append(len(u)); allset |= u
+    return out, len(allset)
+
+
 def build():
+    global LEADS
     c = db()
+    leads_new = defaultdict(lambda: defaultdict(set))
     accts = {r['email']: dict(r) for r in c.execute('select * from accounts')}
     for a in accts.values():
         a['tags'] = json.loads(a['tags'] or '[]')
@@ -71,7 +89,9 @@ def build():
             seen_inbox.add(s)
         rep = int(bool(r['reply_time']) and not r['bounced'])
         pos = int(rep and (r['category'] in POS))
+        lead = r['lead_email'].lower()
         for g in segs:
+            leads_new[g][d.isoformat()].add(lead)
             x = series[g]
             x['sent'][i] += 1; x['rep'][i] += rep; x['pos'][i] += pos
             x['b'][i] += r['bounced']; x['sb'][i] += r['sender_bounce']
@@ -79,6 +99,7 @@ def build():
             lp = mx.get(r['lead_email'].split('@')[-1], 'Unknown')
             v = lead_prov[lp]; v[0] += 1; v[1] += rep; v[2] += pos; v[3] += r['bounced']
 
+    LEADS = leads_new
     end_i = DAYS - LAG  # exclusive: days still filling in are left out of verdicts
 
     def window(x, n, back=0):
