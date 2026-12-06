@@ -62,6 +62,7 @@ def build():
     c = db()
     people_new = defaultdict(lambda: defaultdict(lambda: {'c': set(), 'r': set(), 'p': set()}))
     prov_people = defaultdict(lambda: {'c': set(), 'r': set(), 'p': set()})  # lead mail provider, last 30 days
+    steps = defaultdict(lambda: defaultdict(lambda: [0, 0]))  # segment -> sequence step -> [sent, real replies], last 90 days
     hours = defaultdict(lambda: {'sent': [0] * 24, 'rep': [0] * 24})  # send hour (ET), Mon-Fri, last 60 days
     accts = {r['email']: dict(r) for r in c.execute('select * from accounts')}
     for a in accts.values():
@@ -111,6 +112,7 @@ def build():
             if pos: pv['p'].add(lead)
             if by_hour:
                 hours[g]['sent'][local.hour] += 1; hours[g]['rep'][local.hour] += rep
+            st = steps[g][r['seq'] or 0]; st[0] += 1; st[1] += rep
             x = series[g]
             x['sent'][i] += 1; x['new'][i] += int(r['seq'] == 1); x['rep'][i] += rep; x['pos'][i] += pos
             x['b'][i] += r['bounced']; x['sb'][i] += r['sender_bounce']
@@ -209,6 +211,29 @@ def build():
         return rows
 
     domains = sorted({s.split('@')[-1] for s in seen_inbox})
+
+    # week-by-week history per inbox / domain: [emails sent, unique leads, leads who replied]
+    mondays = sorted({d - dt.timedelta(days=d.weekday()) for d in days})
+    def history(kind, keys):
+        rows = []
+        for key in keys:
+            seg = f'{kind}:{key}'
+            x = series.get(seg)
+            if not x:
+                continue
+            cells = []
+            for m in mondays:
+                a, b = m.isoformat(), (m + dt.timedelta(days=6)).isoformat()
+                sent = sum(x['sent'][idx[m + dt.timedelta(days=k)]] for k in range(7) if m + dt.timedelta(days=k) in idx)
+                lc, lr, _ = people(seg, a, b) if sent else (0, 0, 0)
+                cells.append([sent, lc, lr])
+            if not any(c[0] for c in cells):
+                continue
+            prov = accts[key]['type'] if kind == 'inbox' and key in accts else next((a['type'] for a in accts.values() if a['domain'] == key), 'Removed')
+            tl, tr, _ = people(seg, mondays[0].isoformat(), (mondays[-1] + dt.timedelta(days=6)).isoformat())
+            rows.append({'key': key, 'provider': prov, 'cells': cells, 'total': [sum(c[0] for c in cells), tl, tr]})
+        return rows
+
     data = {
         'generated': dt.datetime.now(TZ).strftime('%b %d, %Y %I:%M %p ET'),
         'days': [d.isoformat() for d in days], 'lag': LAG, 'recent_days': RECENT, 'base_days': BASE,
@@ -216,6 +241,9 @@ def build():
         'verdicts': [v for v in (verdict(s) for s in ('All', 'Gmail', 'Outlook')) if v],
         'series': {k: v for k, v in series.items()},
         'hours': dict(hours),
+        'steps': {g: {str(k): v for k, v in sorted(st.items())} for g, st in steps.items()},
+        'history': {'weeks': [m.isoformat() for m in mondays], 'inbox': history('inbox', sorted(seen_inbox)),
+                    'domain': history('domain', domains)},
         'domains': unit_rows('domain', domains),
         'inboxes': unit_rows('inbox', sorted(seen_inbox)),
         'lead_providers': sorted([{'provider': k, 'sent': v[0], 'leads': len(prov_people[k]['c']),

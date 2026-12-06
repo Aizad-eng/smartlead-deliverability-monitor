@@ -61,6 +61,13 @@ tbody tr:hover{filter:brightness(.97)}
 .counts{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
 .counts span{font-size:13px;font-weight:700;padding:3px 10px;border-radius:999px}
 .define{margin:14px 0 0;padding:10px 14px;background:#f0f9ff;border:1px solid #bae6fd;border-radius:8px;font-size:13px;color:#0c4a6e}
+.hx{display:inline-block;width:14px;height:12px;border-radius:3px;vertical-align:-1px;margin-right:4px}
+.heat{border-collapse:separate;border-spacing:2px;font-size:12px;width:100%}
+.heat th{position:sticky;top:0;background:#fff;font-weight:600;color:var(--muted);padding:6px 4px;white-space:nowrap;z-index:1}
+.heat td{text-align:center;padding:4px 2px;border-radius:5px;min-width:54px;cursor:default}
+.heat td.name{text-align:left;white-space:nowrap;padding-right:10px;cursor:pointer;position:sticky;left:0;background:#fff}
+.heat td b{display:block;font-size:12.5px}.heat td small{display:block;font-size:10.5px;opacity:.75}
+.heat tr:hover td.name{color:var(--blue)}
 </style>
 </head>
 <body>
@@ -114,10 +121,30 @@ tbody tr:hover{filter:brightness(.97)}
 </div>
 
 <div class="panel">
+  <h2>Which email in the sequence gets the most replies?</h2>
+  <div class="legend"><span>% of emails at each step that got a real reply (out-of-office not counted), last 90 days, for <b id="stSeg"></b></span></div>
+  <div class="legend"><span><i style="background:var(--green);height:12px"></i>Best step</span><span><i style="background:var(--red);height:12px"></i>Worst step</span></div>
+  <div class="chart" style="height:300px"><canvas id="cStep"></canvas></div>
+  <p class="note" id="stepNote"></p>
+</div>
+
+<div class="panel">
   <h2>Emails sent vs bounce rate</h2>
   <div class="legend"><span><i style="background:#93c5fd;height:12px"></i>Blue bars = emails sent</span><span><i style="background:var(--red)"></i>Red line = % of those emails that bounced</span></div>
   <div class="chart" style="height:280px"><canvas id="cBounce"></canvas></div>
   <p class="note">Weekends are left out (we don't send then).</p>
+</div>
+
+<div class="panel">
+  <h2>Reply rate history, week by week</h2>
+  <div class="controls">
+    <span class="range" id="hKind"><button data-k="inbox" class="on">Inboxes</button> <button data-k="domain">Domains</button></span>
+    <input id="hFilter" placeholder="Filter, e.g. sarah or outlook" style="padding:8px 10px;border:1px solid var(--line);border-radius:8px;min-width:220px">
+    <select id="hSort"><option value="sent">Most emails first</option><option value="worst">Worst last week first</option><option value="name">A to Z</option></select>
+  </div>
+  <div class="legend"><span>Each cell = one week (Mon–Sun) for one inbox. Big number = % of leads emailed that week who replied. Small number = emails sent. Hover a cell for details, click a row to chart it.</span></div>
+  <div class="legend"><span><i class="hx" style="background:#16a34a"></i>3%+</span><span><i class="hx" style="background:#86efac"></i>2–3%</span><span><i class="hx" style="background:#fde68a"></i>1–2%</span><span><i class="hx" style="background:#fca5a5"></i>under 1%</span><span><i class="hx" style="background:#dc2626"></i>0 replies</span><span><i class="hx" style="background:#f3f4f6;border:1px solid #e5e7eb"></i>under 50 leads: shows replies/leads, too few to judge</span></div>
+  <div style="overflow:auto;max-height:560px;border:1px solid var(--line);border-radius:8px"><table class="heat" id="tHist"></table></div>
 </div>
 
 <div class="panel">
@@ -157,7 +184,7 @@ async function load(){
   const st=D.status||{};
   document.getElementById('meta').textContent=`Updated ${D.generated}`+(st.running?` · refreshing now: ${st.step} ${st.progress||''}`:'')+(st.last_error?` · last error: ${st.last_error}`:'');
   document.getElementById('refresh').disabled=!!st.running;
-  renderVerdicts();renderSelect();renderCharts();renderTables();
+  renderVerdicts();renderSelect();renderCharts();renderTables();renderHistory();
   document.getElementById('coverage').textContent=`${D.coverage.emails.toLocaleString()} emails across ${D.coverage.campaigns} campaigns. Sender known for ${D.coverage.leads_with_sender.toLocaleString()} leads.`;
   if(st.running) setTimeout(load,20000);
 }
@@ -239,6 +266,7 @@ function renderCharts(){
   bounceChart=make('cBounce','b',C.red,'Bounce rate');
   renderWeekday(seg,x);
   renderHours(seg);
+  renderSteps(seg);
 }
 
 let leadsReq=0;
@@ -255,6 +283,46 @@ async function loadLeads(seg,buckets,emailsTxt,datesTxt){
     const [tc,tr]=r.total;
     if(emailsTxt)document.getElementById('segInfo').textContent=`${emailsTxt} to ${tc.toLocaleString()} unique leads ${datesTxt}. ${tr} of them replied (${tc?(tr/tc*100).toFixed(2):0}%).`;
   }catch(e){}
+}
+
+let stepChart;
+function renderSteps(seg){
+  const st=(D.steps||{})[seg]||{},keys=Object.keys(st).filter(k=>+k>0).sort((a,b)=>a-b);
+  const S=keys.map(k=>st[k][0]),R=keys.map(k=>st[k][1]),tot=R.reduce((a,b)=>a+b,0);
+  const rate=keys.map((k,i)=>S[i]>=20?R[i]/S[i]*100:null),ok=rate.filter(v=>v!=null),hi=Math.max(...ok),lo=Math.min(...ok);
+  document.getElementById('stSeg').textContent=document.getElementById('seg').selectedOptions[0].textContent;
+  document.getElementById('stepNote').textContent=!keys.length?'No emails for this inbox yet.':
+    `Each bar is one email in the sequence (Email 1 = the first email, Email 2 = the first follow-up, and so on). ${tot} real replies in total: `+
+    keys.map((k,i)=>`Email ${k} brought ${tot?Math.round(R[i]/tot*100):0}%`).join(', ')+'.';
+  stepChart&&stepChart.destroy();
+  stepChart=new Chart(document.getElementById('cStep'),{type:'bar',data:{labels:keys.map((k,i)=>[`Email ${k}`+(k==='1'?' (first)':''),`${S[i].toLocaleString()} sent`,`${R[i]} replies`]),
+    datasets:[{label:'Reply rate',data:rate,digits:2,borderColor:'#374151',borderWidth:0,borderRadius:6,maxBarThickness:90,
+      backgroundColor:rate.map(v=>ok.length>1&&v===hi?C.green:ok.length>1&&v===lo?C.red:'#93c5fd')}]},
+    options:{responsive:true,maintainAspectRatio:false,layout:{padding:{top:18}},plugins:{legend:{display:false},
+      tooltip:{backgroundColor:'#111827',padding:10,callbacks:{label:c=>c.raw==null?' not enough emails':` Reply rate: ${c.raw.toFixed(2)}% (${R[c.dataIndex]} of ${S[c.dataIndex].toLocaleString()} emails)`}}},
+      scales:{y:{beginAtZero:true,grace:'20%',ticks:{callback:v=>v+'%'},title:{display:true,text:'Reply rate',font:{weight:'bold'}}},x:{grid:{display:false},ticks:{maxRotation:0,autoSkip:false,font:{size:12}}}}}});
+}
+
+let hKind='inbox';
+function heatColor(c){const [sent,l,r]=c;if(!sent)return['#fff','#9ca3af'];if(l<50)return['#f3f4f6','#6b7280'];const v=r/l*100;
+  return r===0?['#dc2626','#fff']:v>=3?['#16a34a','#fff']:v>=2?['#86efac','#14532d']:v>=1?['#fde68a','#713f12']:['#fca5a5','#7f1d1d']}
+function renderHistory(){
+  const H=D.history;if(!H)return;
+  const f=(document.getElementById('hFilter').value||'').toLowerCase(),sort=document.getElementById('hSort').value;
+  let weeks=H.weeks.map((w,i)=>[w,i]).filter(([,i])=>H[hKind].some(r=>r.cells[i][0]));  // only weeks with any sending
+  let rows=H[hKind].filter(r=>(r.key+' '+r.provider).toLowerCase().includes(f));
+  const lastI=weeks.length?weeks.at(-1)[1]:0,prevI=weeks.length>1?weeks.at(-2)[1]:lastI;
+  const recent=r=>{const c=r.cells[lastI][1]>=50?r.cells[lastI]:r.cells[prevI];return c[1]>=50?c[2]/c[1]:9};
+  rows.sort(sort==='name'?(a,b)=>a.key.localeCompare(b.key):sort==='sent'?(a,b)=>b.cells.reduce((s,c)=>s+c[0],0)-a.cells.reduce((s,c)=>s+c[0],0):(a,b)=>recent(a)-recent(b));
+  const head='<thead><tr><th style="text-align:left;left:0;z-index:2">'+(hKind==='inbox'?'Inbox':'Domain')+'</th>'+weeks.map(([w])=>`<th>${prettyDay(w)}</th>`).join('')+'<th>All weeks</th></tr></thead>';
+  const cell=(c,label)=>{const [bg,fg]=heatColor(c);const [sent,l,r]=c;
+    const tip=sent?`${label}: ${sent} emails to ${l} leads, ${r} replied`+(l?` (${(r/l*100).toFixed(1)}%)`:''):`${label}: nothing sent`;
+    return `<td style="background:${bg};color:${fg}" title="${tip}">${sent?`<b>${l>=50?(r/l*100).toFixed(1)+'%':r+'/'+l}</b><small>${sent}</small>`:''}</td>`};
+  const body=rows.map(r=>{const t=r.total;
+    return `<tr data-k="${hKind}:${r.key}"><td class="name"><span class="dot" style="background:${provColor(r.provider)}"></span>${r.key}</td>`+
+      weeks.map(([w,i])=>cell(r.cells[i],'Week of '+prettyDay(w))).join('')+cell(t,'All weeks (each lead counted once)')+'</tr>'}).join('');
+  document.getElementById('tHist').innerHTML=head+'<tbody>'+body+'</tbody>';
+  document.querySelectorAll('#tHist tbody tr').forEach(tr=>tr.querySelector('td.name').onclick=()=>{const s=document.getElementById('seg');s.value=tr.dataset.k;renderCharts();document.getElementById('cReply').scrollIntoView({behavior:'smooth',block:'center'})});
 }
 
 let hourChart;
@@ -349,6 +417,8 @@ async function ask(q){
 document.getElementById('askBtn').onclick=()=>ask();
 document.getElementById('q').onkeydown=e=>{if(e.key==='Enter')ask()};
 document.getElementById('seg').onchange=renderCharts;
+document.querySelectorAll('#hKind button').forEach(b=>b.onclick=()=>{hKind=b.dataset.k;document.querySelectorAll('#hKind button').forEach(x=>x.classList.toggle('on',x===b));renderHistory()});
+document.getElementById('hFilter').oninput=renderHistory;document.getElementById('hSort').onchange=renderHistory;
 document.querySelectorAll('#range button').forEach(b=>b.onclick=()=>{range=+b.dataset.d;document.querySelectorAll('#range button').forEach(x=>x.classList.toggle('on',x===b));renderCharts()});
 document.getElementById('inbFilter').oninput=renderTables;
 document.getElementById('refresh').onclick=async()=>{await fetch('/api/refresh',{method:'POST'});setTimeout(load,1500)};
