@@ -104,6 +104,14 @@ tbody tr:hover{filter:brightness(.97)}
 </div>
 
 <div class="panel">
+  <h2>What time of day gets the most replies?</h2>
+  <div class="legend"><span>Reply rate by the hour the email was sent (US Eastern time), Mon–Fri, last 60 days, for <b id="hrSeg"></b></span></div>
+  <div class="legend"><span><i style="background:var(--green);height:12px"></i>Best hour</span><span><i style="background:var(--red);height:12px"></i>Worst hour</span></div>
+  <div class="chart" style="height:300px"><canvas id="cHour"></canvas></div>
+  <p class="note" id="hourNote"></p>
+</div>
+
+<div class="panel">
   <h2>Emails sent vs bounce rate</h2>
   <div class="legend"><span><i style="background:#93c5fd;height:12px"></i>Blue bars = emails sent</span><span><i style="background:var(--red)"></i>Red line = % of those emails that bounced</span></div>
   <div class="chart" style="height:280px"><canvas id="cBounce"></canvas></div>
@@ -226,6 +234,7 @@ function renderCharts(){
   loadLeads(seg,buckets,first?`${buckets.reduce((a,bk)=>a+sum(bk,'sent'),0).toLocaleString()} emails sent`:null,first&&`from ${prettyDay(first)} to ${prettyDay(last)}`);
   bounceChart=make('cBounce','b',C.red,'Bounce rate');
   renderWeekday(seg,x);
+  renderHours(seg);
 }
 
 let leadsReq=0;
@@ -238,6 +247,26 @@ async function loadLeads(seg,buckets,emailsTxt,datesTxt){
     chart.data.datasets[2].data=r.spans;chart.update();
     if(emailsTxt)document.getElementById('segInfo').textContent=`${emailsTxt} to ${r.total.toLocaleString()} unique leads ${datesTxt}`;
   }catch(e){}
+}
+
+let hourChart;
+function renderHours(seg){
+  const h=(D.hours||{})[seg]||{sent:Array(24).fill(0),rep:Array(24).fill(0)};
+  const total=h.sent.reduce((a,b)=>a+b,0),min=Math.max(20,Math.round(total*0.02));
+  const hrs=[...Array(24).keys()].filter(i=>h.sent[i]>=min);
+  const left=total-hrs.reduce((a,i)=>a+h.sent[i],0);
+  const lab=i=>{const ap=i<12?'AM':'PM',k=i%12||12;return `${k} ${ap}`};
+  const rate=hrs.map(i=>h.rep[i]/h.sent[i]*100),hi=Math.max(...rate),lo=Math.min(...rate);
+  document.getElementById('hrSeg').textContent=document.getElementById('seg').selectedOptions[0].textContent;
+  document.getElementById('hourNote').textContent=!hrs.length?'Not enough emails for this inbox yet.':
+    `Each bar is one hour, e.g. "11 AM" = emails sent between 11:00 and 11:59 AM Eastern.`+(left?` ${left.toLocaleString()} emails sent in quiet hours (under ${min} emails) are left out.`:'');
+  hourChart&&hourChart.destroy();
+  hourChart=new Chart(document.getElementById('cHour'),{type:'bar',data:{labels:hrs.map(i=>[lab(i),`${h.sent[i].toLocaleString()} sent`,`${h.rep[i]} replies`]),
+    datasets:[{label:'Reply rate',data:rate,digits:2,borderColor:'#374151',borderWidth:0,borderRadius:6,maxBarThickness:70,
+      backgroundColor:rate.map(v=>rate.length>1&&v===hi?C.green:rate.length>1&&v===lo?C.red:'#93c5fd')}]},
+    options:{responsive:true,maintainAspectRatio:false,layout:{padding:{top:18}},plugins:{legend:{display:false},
+      tooltip:{backgroundColor:'#111827',padding:10,callbacks:{label:c=>{const i=hrs[c.dataIndex];return ` Reply rate: ${c.raw.toFixed(2)}% (${h.rep[i]} of ${h.sent[i].toLocaleString()} emails)`}}}},
+      scales:{y:{beginAtZero:true,grace:'20%',ticks:{callback:v=>v+'%'},title:{display:true,text:'Reply rate',font:{weight:'bold'}}},x:{grid:{display:false},ticks:{maxRotation:0,autoSkip:false,font:{size:11}}}}}});
 }
 
 let weekdayChart;

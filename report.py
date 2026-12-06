@@ -51,6 +51,7 @@ def build():
     global LEADS
     c = db()
     leads_new = defaultdict(lambda: defaultdict(set))
+    hours = defaultdict(lambda: {'sent': [0] * 24, 'rep': [0] * 24})  # send hour (ET), Mon-Fri, last 60 days
     accts = {r['email']: dict(r) for r in c.execute('select * from accounts')}
     for a in accts.values():
         a['tags'] = json.loads(a['tags'] or '[]')
@@ -90,8 +91,12 @@ def build():
         rep = int(bool(r['reply_time']) and not r['bounced'])
         pos = int(rep and (r['category'] in POS))
         lead = r['lead_email'].lower()
+        local = dt.datetime.fromisoformat(r['sent_time'].replace('Z', '+00:00')).astimezone(TZ)
+        by_hour = (today - d).days < 60 and local.weekday() < 5
         for g in segs:
             leads_new[g][d.isoformat()].add(lead)
+            if by_hour:
+                hours[g]['sent'][local.hour] += 1; hours[g]['rep'][local.hour] += rep
             x = series[g]
             x['sent'][i] += 1; x['rep'][i] += rep; x['pos'][i] += pos
             x['b'][i] += r['bounced']; x['sb'][i] += r['sender_bounce']
@@ -190,6 +195,7 @@ def build():
         'table_days': TABLE_RECENT,
         'verdicts': [v for v in (verdict(s) for s in ('All', 'Gmail', 'Outlook')) if v],
         'series': {k: v for k, v in series.items()},
+        'hours': dict(hours),
         'domains': unit_rows('domain', domains),
         'inboxes': unit_rows('inbox', sorted(seen_inbox)),
         'lead_providers': sorted([{'provider': k, 'sent': v[0], 'reply': rate(v[1], v[0]), 'positive': rate(v[2], v[0]),
