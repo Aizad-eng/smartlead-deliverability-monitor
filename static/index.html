@@ -61,6 +61,16 @@ tbody tr:hover{filter:brightness(.97)}
 .counts{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
 .counts span{font-size:13px;font-weight:700;padding:3px 10px;border-radius:999px}
 .define{margin:14px 0 0;padding:10px 14px;background:#f0f9ff;border:1px solid #bae6fd;border-radius:8px;font-size:13px;color:#0c4a6e}
+.p-worse{background:var(--red)}.p-slip{background:var(--amber)}.p-steady{background:var(--green)}.p-better{background:#15803d}.p-none{background:var(--grey)}
+tr.open td{background:#f9fafb}
+.detail td{white-space:normal;background:#f9fafb;cursor:default;padding:14px 16px}
+.sig{display:flex;gap:10px;align-items:flex-start;margin:6px 0;font-size:14px}
+.sig .tag{flex:0 0 150px;font-weight:700}
+.sig i{flex:0 0 10px;height:10px;border-radius:50%;margin-top:6px}
+.minis{display:grid;grid-template-columns:3fr 2fr;gap:16px;margin-top:12px}
+@media(max-width:800px){.minis{grid-template-columns:1fr}}
+.mini{position:relative;height:230px;background:#fff;border:1px solid var(--line);border-radius:8px;padding:8px}
+.mini h4{margin:0 0 2px;font-size:13px}
 .hx{display:inline-block;width:14px;height:12px;border-radius:3px;vertical-align:-1px;margin-right:4px}
 .heat{border-collapse:separate;border-spacing:2px;font-size:12px;width:100%}
 .heat th{position:sticky;top:0;background:#fff;font-weight:600;color:var(--muted);padding:6px 4px;white-space:nowrap;z-index:1}
@@ -135,16 +145,16 @@ tbody tr:hover{filter:brightness(.97)}
   <p class="note">Weekends are left out (we don't send then).</p>
 </div>
 
-<div class="panel">
-  <h2>Reply rate history, week by week</h2>
+<div class="panel" id="checkPanel">
+  <h2>Inbox check: is it getting worse than before?</h2>
+  <p class="sub">Each inbox is checked four ways: its replies vs its own past, its replies vs the other inboxes on the same days, warmup emails landing in spam, and emails blocked by the receiving server. Click an inbox to see why.</p>
   <div class="controls">
+    <span class="range" id="hGroup"><button data-g="active" class="on">Active (purple tag)</button> <button data-g="reserve">Reserve (orange tag)</button> <button data-g="unused">No tag (burnt / not in use)</button></span>
     <span class="range" id="hKind"><button data-k="inbox" class="on">Inboxes</button> <button data-k="domain">Domains</button></span>
-    <input id="hFilter" placeholder="Filter, e.g. sarah or outlook" style="padding:8px 10px;border:1px solid var(--line);border-radius:8px;min-width:220px">
-    <select id="hSort"><option value="sent">Most emails first</option><option value="worst">Worst last week first</option><option value="name">A to Z</option></select>
+    <input id="hFilter" placeholder="Find an inbox, e.g. sarah@" style="padding:8px 10px;border:1px solid var(--line);border-radius:8px;min-width:220px">
   </div>
-  <div class="legend"><span>Each cell = one week (Mon–Sun) for one inbox. Big number = % of leads emailed that week who replied. Small number = emails sent. Hover a cell for details, click a row to chart it.</span></div>
-  <div class="legend"><span><i class="hx" style="background:#16a34a"></i>3%+</span><span><i class="hx" style="background:#86efac"></i>2–3%</span><span><i class="hx" style="background:#fde68a"></i>1–2%</span><span><i class="hx" style="background:#fca5a5"></i>under 1%</span><span><i class="hx" style="background:#dc2626"></i>0 replies</span><span><i class="hx" style="background:#f3f4f6;border:1px solid #e5e7eb"></i>under 50 leads: shows replies/leads, too few to judge</span></div>
-  <div style="overflow:auto;max-height:560px;border:1px solid var(--line);border-radius:8px"><table class="heat" id="tHist"></table></div>
+  <div class="counts" id="hCounts"></div>
+  <div class="wrap"><table id="tHist"></table></div>
 </div>
 
 <div class="panel">
@@ -303,26 +313,52 @@ function renderSteps(seg){
       scales:{y:{beginAtZero:true,grace:'20%',ticks:{callback:v=>v+'%'},title:{display:true,text:'Reply rate',font:{weight:'bold'}}},x:{grid:{display:false},ticks:{maxRotation:0,autoSkip:false,font:{size:12}}}}}});
 }
 
-let hKind='inbox';
-function heatColor(c){const [sent,l,r]=c;if(!sent)return['#fff','#9ca3af'];if(l<50)return['#f3f4f6','#6b7280'];const v=r/l*100;
-  return r===0?['#dc2626','#fff']:v>=3?['#16a34a','#fff']:v>=2?['#86efac','#14532d']:v>=1?['#fde68a','#713f12']:['#fca5a5','#7f1d1d']}
+let hKind='inbox',hGroup='active',hOpen=null,hCharts=[];
+const LOOK={'Getting worse':['p-worse',0],'Maybe slipping':['p-slip',1],'Holding steady':['p-steady',2],'Getting better':['p-better',3],'Too little data':['p-none',4],'Not sending':['p-none',5]};
+const SIGC={red:C.red,amber:C.amber,green:C.green,grey:C.grey};
 function renderHistory(){
   const H=D.history;if(!H)return;
-  const f=(document.getElementById('hFilter').value||'').toLowerCase(),sort=document.getElementById('hSort').value;
-  let weeks=H.weeks.map((w,i)=>[w,i]).filter(([,i])=>H[hKind].some(r=>r.cells[i][0]));  // only weeks with any sending
-  let rows=H[hKind].filter(r=>(r.key+' '+r.provider).toLowerCase().includes(f));
-  const lastI=weeks.length?weeks.at(-1)[1]:0,prevI=weeks.length>1?weeks.at(-2)[1]:lastI;
-  const recent=r=>{const c=r.cells[lastI][1]>=50?r.cells[lastI]:r.cells[prevI];return c[1]>=50?c[2]/c[1]:9};
-  rows.sort(sort==='name'?(a,b)=>a.key.localeCompare(b.key):sort==='sent'?(a,b)=>b.cells.reduce((s,c)=>s+c[0],0)-a.cells.reduce((s,c)=>s+c[0],0):(a,b)=>recent(a)-recent(b));
-  const head='<thead><tr><th style="text-align:left;left:0;z-index:2">'+(hKind==='inbox'?'Inbox':'Domain')+'</th>'+weeks.map(([w])=>`<th>${prettyDay(w)}</th>`).join('')+'<th>All weeks</th></tr></thead>';
-  const cell=(c,label)=>{const [bg,fg]=heatColor(c);const [sent,l,r]=c;
-    const tip=sent?`${label}: ${sent} emails to ${l} leads, ${r} replied`+(l?` (${(r/l*100).toFixed(1)}%)`:''):`${label}: nothing sent`;
-    return `<td style="background:${bg};color:${fg}" title="${tip}">${sent?`<b>${l>=50?(r/l*100).toFixed(1)+'%':r+'/'+l}</b><small>${sent}</small>`:''}</td>`};
-  const body=rows.map(r=>{const t=r.total;
-    return `<tr data-k="${hKind}:${r.key}"><td class="name"><span class="dot" style="background:${provColor(r.provider)}"></span>${r.key}</td>`+
-      weeks.map(([w,i])=>cell(r.cells[i],'Week of '+prettyDay(w))).join('')+cell(t,'All weeks (each lead counted once)')+'</tr>'}).join('');
-  document.getElementById('tHist').innerHTML=head+'<tbody>'+body+'</tbody>';
-  document.querySelectorAll('#tHist tbody tr').forEach(tr=>tr.querySelector('td.name').onclick=()=>{const s=document.getElementById('seg');s.value=tr.dataset.k;renderCharts();document.getElementById('cReply').scrollIntoView({behavior:'smooth',block:'center'})});
+  const f=(document.getElementById('hFilter').value||'').toLowerCase();
+  const inGroup=H[hKind].filter(r=>r.group===hGroup);
+  const rows=inGroup.filter(r=>(r.key+' '+r.provider).toLowerCase().includes(f))
+    .sort((a,b)=>LOOK[a.check.status][1]-LOOK[b.check.status][1]||b.check.now[1]-a.check.now[1]||a.key.localeCompare(b.key));
+  const cnt={};inGroup.forEach(r=>cnt[r.check.status]=(cnt[r.check.status]||0)+1);
+  document.getElementById('hCounts').innerHTML=Object.keys(LOOK).filter(k=>cnt[k]).map(k=>`<span class="pill ${LOOK[k][0]}">${cnt[k]} ${k.toLowerCase()}</span>`).join('');
+  const pct=(r,l)=>l?(r/l*100).toFixed(1)+'%':'–';
+  const head=`<thead><tr><th>${hKind==='inbox'?'Inbox':'Domain'}</th><th>Verdict</th><th class="num">Replied, last 14 days</th><th class="num">Warmup in spam, last 3 days</th><th>Why</th></tr></thead>`;
+  const body=rows.map(r=>{const c=r.check,[s,l,rp]=c.now,sp=c.spam;
+    return `<tr data-k="${r.key}" class="${hOpen===r.key?'open':''}"><td><span class="dot" style="background:${provColor(r.provider)}"></span>${r.key}</td>
+      <td><span class="pill ${LOOK[c.status][0]}">${c.status}</span></td>
+      <td class="num">${l?`${rp} of ${l} leads (${pct(rp,l)})`:'–'}</td>
+      <td class="num">${sp?`${sp[0]}% <span style="color:var(--muted)">(was ${sp[1]}%)</span>`:'–'}</td>
+      <td class="why">${c.why}</td></tr>`+(hOpen===r.key?`<tr class="detail"><td colspan="5" id="hDetail"></td></tr>`:'')}).join('');
+  document.getElementById('tHist').innerHTML=head+'<tbody>'+(body||'<tr><td colspan="5">No inboxes here.</td></tr>')+'</tbody>';
+  document.querySelectorAll('#tHist tbody tr[data-k]').forEach(tr=>tr.onclick=()=>{hOpen=hOpen===tr.dataset.k?null:tr.dataset.k;renderHistory()});
+  const open=rows.find(r=>r.key===hOpen);hCharts.forEach(ch=>ch.destroy());hCharts=[];
+  if(open)renderDetail(open);
+}
+function renderDetail(r){
+  const H=D.history,c=r.check,el=document.getElementById('hDetail');
+  const peer=r.provider==='Gmail'||r.provider==='Outlook'?r.provider:'All';
+  const wk=H.weeks.map((w,i)=>[w,i]).filter(([,i])=>r.cells[i][0]);
+  el.innerHTML=c.signals.map(([col,lab,txt])=>`<div class="sig"><i style="background:${SIGC[col]}"></i><span class="tag">${lab}</span><span>${txt}</span></div>`).join('')+
+    (c.signals.length?'':`<p class="note">${c.why}.</p>`)+
+    `<div class="minis"><div class="mini"><h4>Week by week: leads emailed (bars) and % who replied (green). Grey = all ${peer==='All'?'':peer+' '}inboxes.</h4><div style="position:relative;height:190px"><canvas id="hc1"></canvas></div></div>`+
+    `<div class="mini"><h4>Warmup emails landing in spam, by day</h4><div style="position:relative;height:190px">${c.warm?'<canvas id="hc2"></canvas>':'<p class="note">No warmup data.</p>'}</div></div></div>`;
+  const lab=wk.map(([w])=>'Wk of '+prettyDay(w));
+  const mine=wk.map(([,i])=>{const [,l,rp]=r.cells[i];return l>=20?rp/l*100:null});
+  const all=wk.map(([,i])=>{const [l,rp]=H.peers[peer][i];return l?rp/l*100:null});
+  hCharts.push(new Chart(document.getElementById('hc1'),{data:{labels:lab,datasets:[
+    {type:'line',label:'This inbox',data:mine,digits:1,borderColor:C.green,backgroundColor:C.green,borderWidth:3,pointRadius:4,spanGaps:true,yAxisID:'y',order:1},
+    {type:'line',label:'All inboxes',data:all,borderColor:'#9ca3af',backgroundColor:'#9ca3af',borderWidth:2,pointRadius:0,yAxisID:'y',order:2},
+    {type:'bar',label:'Leads emailed',data:wk.map(([,i])=>r.cells[i][1]),backgroundColor:'#dbeafe',borderRadius:4,yAxisID:'y2',order:3}]},
+    options:{responsive:true,maintainAspectRatio:false,layout:{padding:{top:16}},plugins:{legend:{display:false},
+      tooltip:{callbacks:{label:x=>{const i=wk[x.dataIndex][1],[s,l,rp]=r.cells[i];return x.datasetIndex===2?` ${l} leads emailed (${s} emails)`:x.datasetIndex===0?` This inbox: ${rp} of ${l} replied`:` All ${peer==='All'?'':peer+' '}inboxes: ${x.raw==null?'–':x.raw.toFixed(1)+'%'}`}}}},
+      scales:{y:{beginAtZero:true,grace:'25%',ticks:{callback:v=>v+'%'}},y2:{position:'right',beginAtZero:true,grid:{display:false}},x:{grid:{display:false},ticks:{maxRotation:0,autoSkip:true,font:{size:11}}}}}}));
+  if(c.warm)hCharts.push(new Chart(document.getElementById('hc2'),{type:'line',data:{labels:c.warm.map(w=>prettyDay(w[0])),
+    datasets:[{data:c.warm.map(w=>w[2]/w[1]*100),digits:0,borderColor:C.red,backgroundColor:C.red,borderWidth:3,pointRadius:4}]},
+    options:{responsive:true,maintainAspectRatio:false,layout:{padding:{top:16}},plugins:{legend:{display:false},tooltip:{callbacks:{label:x=>{const w=c.warm[x.dataIndex];return ` ${w[2]} of ${w[1]} warmup emails in spam`}}}},
+      scales:{y:{beginAtZero:true,grace:'25%',ticks:{callback:v=>v+'%'}},x:{grid:{display:false},ticks:{maxRotation:0,font:{size:11}}}}}}));
 }
 
 let hourChart;
@@ -417,8 +453,9 @@ async function ask(q){
 document.getElementById('askBtn').onclick=()=>ask();
 document.getElementById('q').onkeydown=e=>{if(e.key==='Enter')ask()};
 document.getElementById('seg').onchange=renderCharts;
-document.querySelectorAll('#hKind button').forEach(b=>b.onclick=()=>{hKind=b.dataset.k;document.querySelectorAll('#hKind button').forEach(x=>x.classList.toggle('on',x===b));renderHistory()});
-document.getElementById('hFilter').oninput=renderHistory;document.getElementById('hSort').onchange=renderHistory;
+document.querySelectorAll('#hKind button').forEach(b=>b.onclick=()=>{hKind=b.dataset.k;hOpen=null;document.querySelectorAll('#hKind button').forEach(x=>x.classList.toggle('on',x===b));renderHistory()});
+document.getElementById('hFilter').oninput=renderHistory;
+document.querySelectorAll('#hGroup button').forEach(b=>b.onclick=()=>{hGroup=b.dataset.g;hOpen=null;document.querySelectorAll('#hGroup button').forEach(x=>x.classList.toggle('on',x===b));renderHistory()});
 document.querySelectorAll('#range button').forEach(b=>b.onclick=()=>{range=+b.dataset.d;document.querySelectorAll('#range button').forEach(x=>x.classList.toggle('on',x===b));renderCharts()});
 document.getElementById('inbFilter').oninput=renderTables;
 document.getElementById('refresh').onclick=async()=>{await fetch('/api/refresh',{method:'POST'});setTimeout(load,1500)};

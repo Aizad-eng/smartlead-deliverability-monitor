@@ -13,7 +13,8 @@ LAG = 2            # last days whose replies are still coming in
 RECENT = 7         # verdict window
 BASE = 28          # comparison window before it
 TABLE_RECENT = 14  # domain / inbox window
-PURPLE_TAG = 'hitch_update_email_infra'
+PURPLE_TAG = 'hitch_update_email_infra'  # purple tag in Smartlead: inboxes in active use
+RESERVE_TAG = 'reserve mailbox'          # orange tag: kept on reserve
 
 
 def day_of(iso):
@@ -26,6 +27,14 @@ def z_test(k1, n1, k2, n2):
     p = (k1 + k2) / (n1 + n2)
     se = math.sqrt(p * (1 - p) * (1 / n1 + 1 / n2)) if 0 < p < 1 else 0
     return ((k1 / n1) - (k2 / n2)) / se if se else 0.0
+
+
+def pois_le(k, lam):
+    """P(X <= k) for a Poisson count with mean lam."""
+    term = tot = math.exp(-lam)
+    for i in range(1, k + 1):
+        term *= lam / i; tot += term
+    return min(tot, 1.0)
 
 
 def rate(k, n):
@@ -72,10 +81,13 @@ def build():
     camps = {r['id']: r['name'] for r in c.execute('select * from campaigns')}
     runs = [dict(r) for r in c.execute('select * from runs order by id desc limit 5')]
     warm = defaultdict(lambda: [0, 0])
+    warm_days = defaultdict(dict)  # inbox -> date -> [warmup sent, landed in spam]
     today = dt.datetime.now(TZ).date()
-    for r in c.execute('select * from warmup where date >= ?', ((today - dt.timedelta(days=8)).isoformat(),)):
-        warm[r['email']][0] += r['sent']
-        warm[r['email']][1] += r['spam']
+    for r in c.execute('select * from warmup where date >= ?', ((today - dt.timedelta(days=DAYS)).isoformat(),)):
+        warm_days[r['email']][r['date']] = [r['sent'], r['spam']]
+        if r['date'] >= (today - dt.timedelta(days=8)).isoformat():
+            warm[r['email']][0] += r['sent']
+            warm[r['email']][1] += r['spam']
 
     start = today - dt.timedelta(days=DAYS - 1)
     days = [start + dt.timedelta(days=i) for i in range(DAYS)]
@@ -214,6 +226,14 @@ def build():
 
     # week-by-week history per inbox / domain: [emails sent, unique leads, leads who replied]
     mondays = sorted({d - dt.timedelta(days=d.weekday()) for d in days})
+    def weekly(seg):
+        x = series.get(seg)
+        out = []
+        for m in mondays:
+            sent = sum(x['sent'][idx[m + dt.timedelta(days=k)]] for k in range(7) if m + dt.timedelta(days=k) in idx) if x else 0
+            out.append(list(people(seg, m.isoformat(), (m + dt.timedelta(days=6)).isoformat())[:2]) if sent else [0, 0])
+        return out
+
     def history(kind, keys):
         rows = []
         for key in keys:
@@ -234,6 +254,95 @@ def build():
             rows.append({'key': key, 'provider': prov, 'cells': cells, 'total': [sum(c[0] for c in cells), tl, tr]})
         return rows
 
+    # inbox check: is each inbox getting worse compared with its own history?
+    def peer_seg(prov):
+        return prov if prov in ('Gmail', 'Outlook') else 'All'
+
+    def check(kind, row):
+        key, seg = row['key'], f"{kind}:{row['key']}"
+        x = series[seg]
+        R = window(x, TABLE_RECENT, 0, seg)                       # last 14 days
+        H = window(x, end_i - TABLE_RECENT, TABLE_RECENT, seg)    # every earlier day we have
+        ps = peer_seg(row['provider'])
+        pr = window(series[ps], TABLE_RECENT, 0, ps)
+        first = next((days[i].isoformat() for i, v in enumerate(x['sent']) if v), None)
+        out = {'now': [R['sent'], R['leads'], R['rleads']], 'before': [H['sent'], H['leads'], H['rleads']],
+               'first': first, 'signals': []}
+        sig, short = out['signals'], []
+        if R['sent'] == 0:
+            out.update(status='Not sending', why='sent nothing in the last 14 days')
+            return out
+        if R['leads'] < 40:
+            out.update(status='Too little data', why=f"only {R['leads']} leads emailed in the last 14 days")
+            return out
+        worse = maybe = better = False
+        obs = R['rleads']
+        head = f"{obs} of {R['leads']} leads replied in the last 14 days ({rate(obs, R['leads'])}%)."
+
+        def judge(exp, label, what):
+            nonlocal worse, maybe, better
+            base = f"{head} {what}, so it should have had about {exp:.1f}."
+            if obs <= 0.7 * exp and pois_le(obs, exp) < 0.05:
+                worse = True; sig.append(['red', label, base + ' Too big a gap to be bad luck.']); short.append(f"replies well below {label[0].lower() + label[1:]}")
+            elif obs <= 0.7 * exp and pois_le(obs, exp) < 0.15:
+                maybe = True; sig.append(['amber', label, base + ' Lower, but too few replies to be sure it is more than luck.']); short.append(f"replies a bit below {label[0].lower() + label[1:]}")
+            elif obs >= 1.3 * exp and 1 - pois_le(obs - 1, exp) < 0.05:
+                better = True; sig.append(['green', label, base + ' Clearly better.'])
+            else:
+                sig.append(['green', label, base + ' Normal.'])
+
+        # 1. replies vs this inbox's own past
+        if H['leads'] >= 100:
+            judge(R['leads'] * H['rleads'] / H['leads'], 'Its own past',
+                  f"Before that it got {rate(H['rleads'], H['leads'])}% ({H['rleads']} of {H['leads']} leads)")
+        else:
+            sig.append(['grey', 'Its own past', f"No history to compare yet: it started sending on {first} and emailed only {H['leads']} leads before the last 14 days. This fills in as it keeps sending."])
+        # 2. replies vs the other inboxes of the same kind over the same 14 days
+        ol, orr = pr['leads'] - R['leads'], pr['rleads'] - obs
+        if ol >= 200:
+            judge(R['leads'] * orr / ol, f"Other {ps} inboxes" if ps != 'All' else 'Other inboxes',
+                  f"The other {ps if ps != 'All' else ''} inboxes got {rate(orr, ol)}% over the same days".replace('  ', ' '))
+        # 3. warmup emails landing in spam: last 3 days vs the days before
+        members = [key] if kind == 'inbox' else [a['email'] for a in accts.values() if a['domain'] == key]
+        wd = defaultdict(lambda: [0, 0])
+        for m in members:
+            for d, v in warm_days.get(m, {}).items():
+                wd[d][0] += v[0]; wd[d][1] += v[1]
+        wdates = sorted(d for d in wd if wd[d][0] and d < today.isoformat())  # today is still filling in
+        if len(wdates) >= 5:
+            rec, old = wdates[-3:], wdates[:-3]
+            rs, rsp = sum(wd[d][0] for d in rec), sum(wd[d][1] for d in rec)
+            os_, osp = sum(wd[d][0] for d in old), sum(wd[d][1] for d in old)
+            pn, po = round(rsp / rs * 100, 1), round(osp / os_ * 100, 1)
+            out['spam'] = [pn, po]
+            txt = (f"{pn}% of warmup emails landed in spam in the last 3 days ({rsp} of {rs}), "
+                   f"vs {po}% on the {len(old)} days before.")
+            if rsp / rs - osp / os_ >= 0.05 and z_test(rsp, rs, osp, os_) > 1.64:
+                worse = True; sig.append(['red', 'Spam folder', txt + ' Rising.']); short.append(f"warmup spam up from {po}% to {pn}%")
+            elif rsp / rs >= 0.10:
+                maybe = True; sig.append(['amber', 'Spam folder', txt + ' High, though not rising.']); short.append(f"warmup spam high at {pn}%")
+            else:
+                sig.append(['green', 'Spam folder', txt + ' Fine.'])
+            out['warm'] = [[d, wd[d][0], wd[d][1]] for d in wdates]
+        # 4. blocked by the receiving server (sender bounces): an inbox problem, not a list problem
+        sbh = H['sb'] / H['sent'] if H['sent'] else 0
+        if R['sb'] and R['sb'] / R['sent'] >= 0.02 and (not H['sent'] or z_test(R['sb'], R['sent'], H['sb'], H['sent']) > 1.64):
+            worse = True; short.append(f"blocked {rate(R['sb'], R['sent'])}%")
+            sig.append(['red', 'Blocked', f"{R['sb']} of {R['sent']} emails were blocked by the receiving server ({rate(R['sb'], R['sent'])}%), up from {round(sbh * 100, 1)}% before."])
+        else:
+            sig.append(['green', 'Blocked', f"{R['sb']} of {R['sent']} emails blocked by the receiving server in the last 14 days. Normal."])
+        out['status'] = 'Getting worse' if worse else 'Maybe slipping' if maybe else 'Getting better' if better else 'Holding steady'
+        out['why'] = '; '.join(short) or 'replies, spam and blocks all normal'
+        return out
+
+    hist_inbox, hist_domain = history('inbox', sorted(seen_inbox)), history('domain', domains)
+    for kind, rows_ in (('inbox', hist_inbox), ('domain', hist_domain)):
+        for row in rows_:
+            row['check'] = check(kind, row)
+            members = [accts[row['key']]] if kind == 'inbox' and row['key'] in accts else [a for a in accts.values() if a['domain'] == row['key']]
+            tags = {t for a in members for t in a['tags']}
+            row['group'] = 'active' if PURPLE_TAG in tags else 'reserve' if RESERVE_TAG in tags else 'unused'
+
     data = {
         'generated': dt.datetime.now(TZ).strftime('%b %d, %Y %I:%M %p ET'),
         'days': [d.isoformat() for d in days], 'lag': LAG, 'recent_days': RECENT, 'base_days': BASE,
@@ -242,8 +351,8 @@ def build():
         'series': {k: v for k, v in series.items()},
         'hours': dict(hours),
         'steps': {g: {str(k): v for k, v in sorted(st.items())} for g, st in steps.items()},
-        'history': {'weeks': [m.isoformat() for m in mondays], 'inbox': history('inbox', sorted(seen_inbox)),
-                    'domain': history('domain', domains)},
+        'history': {'weeks': [m.isoformat() for m in mondays], 'inbox': hist_inbox, 'domain': hist_domain,
+                    'peers': {g: weekly(g) for g in ('All', 'Gmail', 'Outlook')}},
         'domains': unit_rows('domain', domains),
         'inboxes': unit_rows('inbox', sorted(seen_inbox)),
         'lead_providers': sorted([{'provider': k, 'sent': v[0], 'leads': len(prov_people[k]['c']),
